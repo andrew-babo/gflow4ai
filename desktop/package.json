@@ -20,7 +20,7 @@
     "@pilio/gemini-watermark-remover": "1.0.46",
     "@tailwindcss/vite": "^4.2.1",
     "@types/node": "^22.16.5",
-    "@types/react": "^19.2.0",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.2.0",
     "electron": "45.2.1",
