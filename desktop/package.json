@@ -24,7 +24,7 @@
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.2.0",
     "electron": "45.2.1",
-    "esbuild": "^0.25.0",
+    "esbuild": "^0.28.2",
     "lucide-react": "^0.575.0",
     "mediabunny": "1.65.2",
     "react": "^19.2.0",
