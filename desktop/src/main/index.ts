@@ -3,6 +3,7 @@
  * Single instance; serves the renderer from app://bundle; owns store, vault, proxies and Chrome sessions.
  */
 import { setTaskbarHidden } from "./chrome/taskbar";
+import { macWindow } from "./chrome/macWindow";
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, protocol, safeStorage, screen, session as electronSession, shell } from "electron";
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
@@ -31,6 +32,7 @@ function logoWindowMode(): "offscreen" | "hidden" | "parked" {
 }
 
 const VERSION = process.env.FLOW_STUDIO_VERSION ?? "0.0.0-dev";
+const MAC = process.platform === "darwin";
 const RENDERER_DIR = path.join(__dirname, "renderer");
 const DEV_URL = !app.isPackaged ? (process.env.FLOW_STUDIO_DEV_URL ?? null) : null;
 const DEV_ORIGIN = DEV_URL ? new URL(DEV_URL).origin : null;
@@ -72,11 +74,11 @@ if (!SELF_TEST && !app.requestSingleInstanceLock()) {
 }
 
 if (SELF_TEST) {
-  app.setPath("userData", path.join(app.getPath("temp"), `flow-studio-selftest-${process.pid}`));
+  app.setPath("userData", fs.mkdtempSync(path.join(app.getPath("temp"), "flow-studio-selftest-")));
   // The self-test window is often behind the user's own app window; it must keep rendering to be measured.
   app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
   app.commandLine.appendSwitch("disable-renderer-backgrounding");
-  app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
+  if (process.platform === "win32") app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
 }
 const dataDir = app.getPath("userData");
 const log = createLogger(path.join(dataDir, "logs"), !!SELF_TEST);
@@ -171,7 +173,8 @@ function createService(): StudioService {
     startForwarder,
     checkVia: (port) => checkThroughForwarder(port),
     getWorkArea: () => screen.getPrimaryDisplay().workArea,
-    setTaskbarHidden,
+    setTaskbarHidden: process.platform === "win32" ? setTaskbarHidden : undefined,
+    setProfileHidden: MAC ? (pid, hide) => macWindow(pid, hide ? "hide" : "show") : undefined,
     getDisplays: () => {
       const primary = screen.getPrimaryDisplay();
       return [primary, ...screen.getAllDisplays().filter((d) => d.id !== primary.id)].map((d) => d.bounds);
@@ -196,6 +199,8 @@ function createService(): StudioService {
 function registerIpc(svc: StudioService) {
   const extras: IpcExtras = {
     async checkUpdate() {
+      // The current manifest only advertises the Windows installer.
+      if (MAC) return null;
       try {
         const r = await net.fetch(UPDATE_MANIFEST_URL, { signal: AbortSignal.timeout(10_000), cache: "no-store" });
         if (!r.ok) return null;
@@ -206,7 +211,7 @@ function registerIpc(svc: StudioService) {
     },
     async pickChromePath() {
       const r = await dialog.showOpenDialog(win ?? undefined!, {
-        title: "Chọn chrome.exe",
+        title: MAC ? "Chọn Google Chrome, Chrome Canary hoặc Chromium" : "Chọn chrome.exe",
         properties: ["openFile"],
         filters: process.platform === "win32" ? [{ name: "Google Chrome", extensions: ["exe"] }] : [],
       });
@@ -279,8 +284,10 @@ function createWindow(opts: { show?: boolean } = {}) {
     title: "Flow Studio",
     backgroundColor: CANVAS,
     ...(fs.existsSync(iconPath) ? { icon: nativeImage.createFromPath(iconPath) } : {}),
-    titleBarStyle: "hidden",
-    titleBarOverlay: { color: CANVAS, symbolColor: "#3C4043", height: 40 },
+    ...(MAC ? {} : {
+      titleBarStyle: "hidden" as const,
+      titleBarOverlay: { color: CANVAS, symbolColor: "#3C4043", height: 40 },
+    }),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -310,7 +317,9 @@ function createWindow(opts: { show?: boolean } = {}) {
 
 async function main() {
   await app.whenReady();
-  Menu.setApplicationMenu(null);
+  Menu.setApplicationMenu(MAC ? Menu.buildFromTemplate([
+    { role: "appMenu" }, { role: "fileMenu" }, { role: "editMenu" }, { role: "windowMenu" },
+  ]) : null);
   serveRenderer();
   hardenSessions();
 
@@ -329,7 +338,7 @@ async function main() {
   if (SELF_TEST) {
     const reportArg = SELF_TEST.includes("=") ? SELF_TEST.slice(SELF_TEST.indexOf("=") + 1) : path.join(process.cwd(), "selftest-report");
     const w = createWindow({ show: true });
-    const code = await runSelfTest({ service, window: w, reportDir: reportArg, dataDir, log, realProxyFile: SELF_TEST_PROXY, logoDir: SELF_TEST_LOGO, logoOnly: process.argv.includes("--self-test-logo-only") }).catch((e) => {
+    const code = await runSelfTest({ service, window: w, reportDir: reportArg, dataDir, log, localOnly: SELF_TEST.split("=")[0] === "--self-test-local", realProxyFile: SELF_TEST_PROXY, logoDir: SELF_TEST_LOGO, logoOnly: process.argv.includes("--self-test-logo-only") }).catch((e) => {
       log("error", "self-test crashed", { error: e instanceof Error ? e.stack : String(e) });
       return 2;
     });
@@ -339,17 +348,21 @@ async function main() {
   }
 
   createWindow();
-  app.on("second-instance", () => {
+  const showStudio = () => {
+    if (quitting) return;
     if (!win) createWindow();
     else {
       if (win.isMinimized()) win.restore();
+      if (MAC) win.show();
       win.focus();
     }
-  });
+  };
+  app.on("second-instance", showStudio);
+  if (MAC) app.on("activate", showStudio);
 }
 
 app.on("window-all-closed", () => {
-  if (!SELF_TEST) app.quit();
+  if (!SELF_TEST && !MAC) app.quit();
 });
 
 app.on("before-quit", (e) => {
@@ -358,7 +371,8 @@ app.on("before-quit", (e) => {
   quitting = true;
   // Close every profile's Chrome cleanly (cookies flushed) before exiting.
   const svc = service;
-  void Promise.race([svc.shutdown(), new Promise((r) => setTimeout(r, 8000))]).finally(() => {
+  // Allow the macOS CDP close and signal escalation to finish before exiting.
+  void Promise.race([svc.shutdown(), new Promise((r) => setTimeout(r, MAC ? 15_000 : 8000))]).finally(() => {
     // The remote tunnel never outlives the app (AC-RMT-12), even when shutdown ran out of time.
     svc.api.killNow();
     app.exit(0);

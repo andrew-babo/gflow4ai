@@ -10,6 +10,8 @@ import { DEFAULT_BEHAVIOR, type BehaviorProfile } from "../../../../src/studio/d
 
 export interface TabChannel {
   readonly targetId: string;
+  /** Browser host platform, for native keyboard shortcuts. */
+  readonly platform?: NodeJS.Platform;
   /** Command on this tab's session. */
   send<T = Record<string, unknown>>(method: string, params?: Record<string, unknown>, timeoutMs?: number): Promise<T>;
   /** Command on the browser (no session). */
@@ -463,9 +465,19 @@ export class TabControl {
     if (!k) throw new Error(`unknown key ${name}`);
     const [key, vk, text] = k;
     const code = key.length === 1 ? `Key${key.toUpperCase()}` : key;
-    await this.ch.send("Input.dispatchKeyEvent", { type: text && !modifiers ? "keyDown" : "rawKeyDown", key, code, windowsVirtualKeyCode: vk, modifiers, ...(text && !modifiers ? { text } : {}) });
+    const nativeModifiers = this.ch.platform === "darwin" && (modifiers & MOD.ctrl) ? (modifiers & ~MOD.ctrl) | MOD.meta : modifiers;
+    const commands = this.ch.platform === "darwin" && name === "a" && (nativeModifiers & MOD.meta) ? ["selectAll"] : undefined;
+    await this.ch.send("Input.dispatchKeyEvent", {
+      type: text && !nativeModifiers ? "keyDown" : "rawKeyDown",
+      key,
+      code,
+      windowsVirtualKeyCode: vk,
+      modifiers: nativeModifiers,
+      ...(text && !nativeModifiers ? { text } : {}),
+      ...(commands ? { commands } : {}),
+    });
     await this.jitter(30, 70);
-    await this.ch.send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: vk, modifiers });
+    await this.ch.send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: vk, modifiers: nativeModifiers });
   }
 
   /** Types like an IME commit, in short chunks. */

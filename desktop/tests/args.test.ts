@@ -12,6 +12,14 @@ describe("buildChromeArgs (AC-PRF-05)", () => {
     for (const f of FORBIDDEN_SWITCHES) expect(a.some((x) => x === f || x.startsWith(`${f}=`))).toBe(false);
   });
 
+  it("keeps the occlusion workaround specific to Windows", () => {
+    const windows = buildChromeArgs({ userDataDir: dir, proxyServer: null, startUrl: "about:blank", platform: "win32" });
+    const mac = buildChromeArgs({ userDataDir: "/Users/me/Library/Application Support/Flow Studio/profile", proxyServer: null, startUrl: "about:blank", platform: "darwin" });
+    expect(windows).toContain("--disable-features=CalculateNativeWinOcclusion");
+    expect(mac).not.toContain("--disable-features=CalculateNativeWinOcclusion");
+    expect(mac).toContain("--disable-backgrounding-occluded-windows");
+  });
+
   it("routes traffic only through the loopback forwarder and blocks WebRTC leaks", () => {
     const a = buildChromeArgs({ userDataDir: dir, proxyServer: "127.0.0.1:51234", startUrl: "https://example.com/" });
     expect(a).toContain("--proxy-server=http://127.0.0.1:51234");

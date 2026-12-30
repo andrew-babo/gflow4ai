@@ -55,11 +55,11 @@ export function useOutputActions() {
           }
           case "download":
             if (api.revealOutput) await api.revealOutput(output.id);
-            else toast({ tone: "info", title: t("Bản xem trước không có tệp trên máy", "The preview has no local file"), body: t("App Windows lưu mọi kết quả vào thư mục thư viện.", "The Windows app saves all results to your Library folder.") });
+            else toast({ tone: "info", title: t("Bản xem trước không có tệp trên máy", "The preview has no local file"), body: t("Ứng dụng desktop lưu mọi kết quả vào thư mục thư viện.", "The desktop app saves all results to your Library folder.") });
             break;
           case "openInFlow": {
             const r = await api.openOutputInFlow(output.id);
-            if (snap?.env.mode === "demo") toast({ tone: "info", title: t("Bản xem trước không mở Chrome thật", "The preview doesn't open Chrome"), body: t("App Windows mở đúng mục này trong Flow của hồ sơ đã tạo nó.", "The Windows app opens this item in Flow using the profile that created it.") });
+            if (snap?.env.mode === "demo") toast({ tone: "info", title: t("Bản xem trước không mở Chrome thật", "The preview doesn't open Chrome"), body: t("Ứng dụng desktop mở đúng mục này trong Flow của hồ sơ đã tạo nó.", "The desktop app opens this item in Flow using the profile that created it.") });
             else nav.viewProfile(r.profileId);
             break;
           }

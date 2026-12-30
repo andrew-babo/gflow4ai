@@ -10,8 +10,8 @@
  * `Emulation.setTimezoneOverride`, then lets it run. Chrome keeps it across cross-site navigations of a tab.
  * The override is held per renderer process by one tab: when that tab closes or navigates away, Chrome drops
  * it for the other tabs of that process, so it is re-applied to every target on each tab close/crash/URL change.
- * (The Intl locale is not overridden here — it follows Chrome's display language, set before launch, which
- * covers every process.) Only the Emulation and Target domains are used for watching; when the person controls
+ * On macOS, Chrome takes its display language from the OS despite --lang, so pages also need the profile's
+ * Intl locale. Only the Emulation and Target domains are used for watching; when the person controls
  * a tab from the app's live view, their clicks/keys go in through the Input domain, and a click briefly turns on
  * the Page domain's file-chooser interception (off again a moment later).
  */
@@ -54,6 +54,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export interface Emulation {
   timezoneId: string;
+  locale?: string;
 }
 
 export interface ChromeSessionOptions {
@@ -114,7 +115,7 @@ export class ChromeSession extends EventEmitter {
   constructor(private readonly opts: ChromeSessionOptions) {
     super();
     const e = opts.emulation;
-    this.emulation = e?.timezoneId ? { timezoneId: e.timezoneId } : null;
+    this.emulation = e?.timezoneId || e?.locale ? { ...e } : null;
   }
 
   /** How often the override was re-applied after tab lifecycle changes (diagnostics/tests). */
@@ -228,7 +229,7 @@ export class ChromeSession extends EventEmitter {
     if (!cdp) return;
     const first = this.order.find((id) => this.tabs.get(id)?.url === "about:blank") ?? this.order[0];
     if (!first) {
-      const { targetId } = await cdp.send<{ targetId: string }>("Target.createTarget", { url });
+      const { targetId } = await this.createTab(url);
       this.activeId = targetId;
       return;
     }
@@ -247,7 +248,10 @@ export class ChromeSession extends EventEmitter {
     const em = this.emulation;
     if (!cdp || !em) return null;
     try {
-      await cdp.send("Emulation.setTimezoneOverride", { timezoneId: em.timezoneId }, sessionId, 4000);
+      if (em.timezoneId) await cdp.send("Emulation.setTimezoneOverride", { timezoneId: em.timezoneId }, sessionId, 4000);
+      if (em.locale && (this.attachedSessions.get(sessionId) ?? "page") === "page") {
+        await cdp.send("Emulation.setLocaleOverride", { locale: em.locale }, sessionId, 4000);
+      }
       return null;
     } catch (e) {
       return e instanceof Error ? e.message : String(e);
@@ -295,7 +299,7 @@ export class ChromeSession extends EventEmitter {
   /** Changes the time zone of a running Chrome (e.g. a rotating proxy's exit moved to another zone). */
   async setEmulation(next: Emulation): Promise<number> {
     if (!this.cdp || !this.emulation) return 0;
-    this.emulation = { ...next };
+    this.emulation = { ...this.emulation, ...next };
     let ok = 0;
     await Promise.all(
       [...this.attachedSessions].map(async ([sid, type]) => {
@@ -320,7 +324,7 @@ export class ChromeSession extends EventEmitter {
     if (!cdp || this.exited) throw new Error("Chrome chưa sẵn sàng");
     let id = this.order.find((t) => match(this.tabs.get(t)?.url ?? ""));
     if (!id) {
-      const r = await cdp.send<{ targetId: string }>("Target.createTarget", { url });
+      const r = await this.createTab(url);
       id = r.targetId;
       this.activeId = id;
       this.emit("tabs");
@@ -332,6 +336,7 @@ export class ChromeSession extends EventEmitter {
     const isExited = () => this.exited !== null;
     return {
       targetId,
+      platform: process.platform,
       send: (method, params = {}, timeoutMs) => cdp.send(method, params, sessionId, timeoutMs),
       sendBrowser: (method, params = {}, timeoutMs) => cdp.send(method, params, undefined, timeoutMs),
       onEvent(cb) {
@@ -429,7 +434,7 @@ export class ChromeSession extends EventEmitter {
       const command = editCommand(ev.key, ev.modifiers);
       const text = typed && !(ev.modifiers & (MOD.ctrl | MOD.meta | MOD.alt)) ? typed : "";
       const key = ev.key.length === 1 && ev.modifiers & MOD.shift ? ev.key.toUpperCase() : ev.key;
-      const base = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: ev.modifiers };
+      const base = { key, code, windowsVirtualKeyCode: vk, ...(process.platform === "darwin" ? {} : { nativeVirtualKeyCode: vk }), modifiers: ev.modifiers };
       await send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...base, ...(text ? { text, unmodifiedText: text } : {}), ...(command ? { commands: [command] } : {}) });
       await send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
       return;
@@ -518,11 +523,36 @@ export class ChromeSession extends EventEmitter {
     await this.cdp?.send("Target.closeTarget", { targetId: tabId });
   }
 
+  /** On macOS a new renderer must receive its locale before the first navigation. */
+  private async createTab(url: string, background = false): Promise<{ targetId: string }> {
+    const cdp = this.cdp;
+    if (!cdp) throw new Error("Chrome chưa sẵn sàng");
+    const defer = !!this.emulation?.locale && url !== "about:blank";
+    const target = await cdp.send<{ targetId: string }>("Target.createTarget", {
+      url: defer ? "about:blank" : url, ...(background ? { background } : {}),
+    });
+    if (defer) {
+      try {
+        await this.settleAttaching();
+        const sid = await this.attach(target.targetId);
+        if (!this.emulatedTabs.has(target.targetId)) {
+          const err = await this.applyEmulation(sid);
+          if (err) throw new EmulationError(err);
+        }
+        await cdp.send("Page.navigate", { url }, sid);
+      } catch (error) {
+        await cdp.send("Target.closeTarget", target).catch(() => {});
+        throw error;
+      }
+    }
+    return target;
+  }
+
   async openUrl(url: string, newTab: boolean): Promise<void> {
     if (!this.cdp) throw new Error("Chrome chưa sẵn sàng");
     const current = this.activeId ?? this.order[0];
     if (newTab || !current) {
-      const { targetId } = await this.cdp.send<{ targetId: string }>("Target.createTarget", { url });
+      const { targetId } = await this.createTab(url);
       this.activeId = targetId;
       this.emit("tabs");
       return;
@@ -539,7 +569,7 @@ export class ChromeSession extends EventEmitter {
   async probeInBackgroundTab(url: string, expression: string, timeoutMs = 20_000): Promise<unknown> {
     const cdp = this.cdp;
     if (!cdp) throw new Error("Chrome chưa sẵn sàng");
-    const { targetId } = await cdp.send<{ targetId: string }>("Target.createTarget", { url, background: true });
+    const { targetId } = await this.createTab(url, true);
     try {
       const deadline = Date.now() + timeoutMs;
       let ready = false;
@@ -615,16 +645,44 @@ export class ChromeSession extends EventEmitter {
   async stop(graceMs = 6000): Promise<ChromeExit> {
     if (this.exited) return this.exited;
     this.stopRequested = true;
-    const gone = new Promise<ChromeExit>((r) => this.exitWaiters.push(r));
     try {
       await this.cdp?.send("Browser.close", {}, undefined, 3000);
     } catch {
       /* fall through to kill */
     }
-    const timer = setTimeout(() => this.proc?.kill(), graceMs);
-    const e = await gone;
-    clearTimeout(timer);
-    return e;
+    if (this.exited) return this.exited;
+    if (process.platform !== "darwin") {
+      const gone = new Promise<ChromeExit>((r) => this.exitWaiters.push(r));
+      const timer = setTimeout(() => this.proc?.kill(), graceMs);
+      const e = await gone;
+      clearTimeout(timer);
+      return e;
+    }
+    const closed = await this.waitForExit(graceMs);
+    if (closed) return closed;
+    try { this.proc?.kill("SIGTERM"); } catch { /* already gone */ }
+    const terminated = await this.waitForExit(1200);
+    if (terminated) return terminated;
+    try { this.proc?.kill("SIGKILL"); } catch { /* already gone */ }
+    const killed = await this.waitForExit(2000);
+    if (killed) return killed;
+    throw new Error("Chrome did not exit after forced termination");
+  }
+
+  private waitForExit(timeoutMs: number): Promise<ChromeExit | null> {
+    if (this.exited) return Promise.resolve(this.exited);
+    return new Promise((resolve) => {
+      const done = (exit: ChromeExit) => {
+        clearTimeout(timer);
+        resolve(exit);
+      };
+      const timer = setTimeout(() => {
+        const i = this.exitWaiters.indexOf(done);
+        if (i >= 0) this.exitWaiters.splice(i, 1);
+        resolve(null);
+      }, timeoutMs);
+      this.exitWaiters.push(done);
+    });
   }
 
   private upsert(t: TargetInfo) {

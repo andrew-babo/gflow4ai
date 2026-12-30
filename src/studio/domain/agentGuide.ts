@@ -45,7 +45,7 @@ export function agentGuideMarkdown(opts: { port: number; version: string; remote
   if (locale === "en") return englishAgentGuide(opts);
   return `# Flow Studio — hướng dẫn cho agent
 
-Flow Studio ${opts.version} chạy trên máy Windows của người dùng và tạo ảnh/video bằng Google Flow trong
+Flow Studio ${opts.version} chạy trên máy của người dùng và tạo ảnh/video bằng Google Flow trong
 Chrome thật của từng hồ sơ (tài khoản Google). API/MCP chỉ nghe trên \`${base}\` — chỉ chương trình trên
 cùng máy gọi được. Trang web (có header \`Origin\`) luôn bị từ chối.
 
@@ -167,7 +167,7 @@ function englishAgentGuide(opts: { port: number; version: string; remoteUrl?: st
   }).join("\n");
   return `# Flow Studio — agent guide
 
-Flow Studio ${opts.version} runs on your Windows computer and generates images/videos through Google Flow in each profile's real Chrome. API/MCP listens only at \`${base}\`. Websites (Origin header) are always rejected.
+Flow Studio ${opts.version} runs on your computer and generates images/videos through Google Flow in each profile's real Chrome. API/MCP listens only at \`${base}\`. Websites (Origin header) are always rejected.
 
 ## Required rules
 1. Generation uses real Flow credits. Prices below were observed on ${PRICES_OBSERVED}. The app checks Flow's current price before submitting; jobs stop without spending credits if the price exceeds your per-job cap.

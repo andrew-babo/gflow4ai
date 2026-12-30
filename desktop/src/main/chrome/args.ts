@@ -25,6 +25,8 @@ export interface ChromeLaunchSpec {
   windowPosition?: { x: number; y: number } | undefined;
   /** false = plain Chrome with no control connection. Default true. */
   control?: boolean | undefined;
+  /** Override for platform-specific switches in pure argument tests. */
+  platform?: NodeJS.Platform | undefined;
   /** Window title shown in the taskbar / Alt+Tab, so each profile's window is recognisable. */
   windowName?: string | undefined;
 }
@@ -66,11 +68,15 @@ export function buildChromeArgs(spec: ChromeLaunchSpec): string[] {
   if (spec.startUrl !== "about:blank" && !isSafeStartUrl(spec.startUrl)) throw new Error("startUrl must be http(s)");
 
   const control = spec.control !== false;
+  const platform = spec.platform ?? process.platform;
   const args = [`--user-data-dir=${spec.userDataDir}`];
   if (control) args.push("--remote-debugging-pipe");
   args.push("--no-first-run", "--no-default-browser-check");
   // Keep live thumbnails rendering when the window is covered by another window (control mode only).
-  if (control) args.push("--disable-features=CalculateNativeWinOcclusion", "--disable-backgrounding-occluded-windows");
+  if (control) {
+    if (platform === "win32") args.push("--disable-features=CalculateNativeWinOcclusion");
+    args.push("--disable-backgrounding-occluded-windows");
+  }
 
   if (spec.proxyServer !== null) {
     const m = LOOPBACK.exec(spec.proxyServer);

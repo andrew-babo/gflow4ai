@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TabControl, type TabChannel } from "../src/main/chrome/tab";
+import { MOD, TabControl, type TabChannel } from "../src/main/chrome/tab";
 import { behaviorFor, DEFAULT_BEHAVIOR } from "../../src/studio/domain/behavior";
 
 /** A tab channel whose Page.navigate reply is controlled by the test. */
@@ -14,10 +14,11 @@ function channel(navigate: () => Promise<{ errorText?: string }>): TabChannel {
 }
 
 /** A channel that records every CDP call for assertion. */
-function recordingChannel(): TabChannel & { calls: { method: string; params: Record<string, unknown> }[] } {
+function recordingChannel(platform?: NodeJS.Platform): TabChannel & { calls: { method: string; params: Record<string, unknown> }[] } {
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   return {
     targetId: "T1",
+    platform,
     closed: false,
     calls,
     send: <T>(method: string, params?: Record<string, unknown>) => {
@@ -110,6 +111,27 @@ describe("TabControl.typeText", () => {
       expect(cps).toBeGreaterThanOrEqual(behavior.typingCps[0] - 1);
       expect(cps).toBeLessThanOrEqual(behavior.typingCps[1] + 1);
     }
+  });
+});
+
+describe("TabControl.key", () => {
+  it("maps the driver's select-all shortcut to Command+A on macOS", async () => {
+    const ch = recordingChannel("darwin");
+    const tab = new TabControl(ch, { sleep: () => Promise.resolve() });
+    await tab.key("a", MOD.ctrl);
+    const down = ch.calls.find((call) => call.method === "Input.dispatchKeyEvent")!;
+    expect(down.params.modifiers).toBe(MOD.meta);
+    expect(down.params.commands).toEqual(["selectAll"]);
+    expect(down.params.nativeVirtualKeyCode).toBeUndefined();
+  });
+
+  it("keeps the driver's select-all shortcut as Ctrl+A on Windows", async () => {
+    const ch = recordingChannel("win32");
+    const tab = new TabControl(ch, { sleep: () => Promise.resolve() });
+    await tab.key("a", MOD.ctrl);
+    const down = ch.calls.find((call) => call.method === "Input.dispatchKeyEvent")!;
+    expect(down.params.modifiers).toBe(MOD.ctrl);
+    expect(down.params.commands).toBeUndefined();
   });
 });
 

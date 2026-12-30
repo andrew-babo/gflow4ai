@@ -16,6 +16,7 @@ import { prepareChromePrefs } from "../src/main/chrome/prefs";
 import { ChromeSession } from "../src/main/chrome/session";
 import { readCookieNames } from "../src/main/chrome/cookies";
 import { PlainChrome } from "../src/main/chrome/plain";
+import { readMacProcessCommandLine } from "../src/main/chrome/process";
 import { execFile } from "node:child_process";
 
 const CHROME = process.env.FS_CHROME;
@@ -29,6 +30,15 @@ const cleanups: (() => unknown)[] = [];
 afterAll(async () => {
   for (const c of cleanups.reverse()) await c();
 });
+
+async function processCommandLine(pid: number): Promise<string> {
+  if (process.platform === "darwin") return readMacProcessCommandLine(pid);
+  if (process.platform === "linux") return fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ");
+  if (process.platform === "win32") {
+    return new Promise((resolve) => execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}').CommandLine`], { windowsHide: true, timeout: 5000 }, (error, stdout) => resolve(error ? "" : String(stdout).trim())));
+  }
+  return "";
+}
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function titleOf(s: ChromeSession, host: string): Promise<Record<string, unknown>> {
@@ -64,7 +74,11 @@ describe.skipIf(!CHROME)("real Chrome: time zone / language / DNS follow the pro
     // One renderer process for all tabs: the hardest case for a per-process override (see session.ts).
     args.splice(-1, 0, "--headless=new", "--renderer-process-limit=1", ...(process.getuid?.() === 0 ? ["--no-sandbox"] : []));
     if (!CHROME) throw new Error("FS_CHROME is required");
-    const s = new ChromeSession({ chromePath: CHROME, args, spawn, emulation: { timezoneId: "Asia/Tokyo" }, initialUrl: "http://flow-check.invalid/", env: { LANGUAGE: "ja" } });
+    const s = new ChromeSession({
+      chromePath: CHROME, args, spawn,
+      emulation: { timezoneId: "Asia/Tokyo", ...(process.platform === "darwin" ? { locale: "ja" } : {}) },
+      initialUrl: "http://flow-check.invalid/", env: { LANGUAGE: "ja" },
+    });
     cleanups.push(() => s.stop(3000).catch(() => {}));
     await s.start();
 
@@ -87,6 +101,7 @@ describe.skipIf(!CHROME)("real Chrome: time zone / language / DNS follow the pro
     for (const t of s.listTabs()) {
       await s.activateTab(t.id);
       expect(await s.debugEvaluate("Intl.DateTimeFormat().resolvedOptions().timeZone")).toBe("Asia/Tokyo");
+      expect(await s.debugEvaluate("Intl.DateTimeFormat().resolvedOptions().locale")).toBe("ja");
     }
     expect(s.reapplyCount).toBeGreaterThan(0);
 
@@ -118,7 +133,8 @@ describe.skipIf(!CHROME)("real Chrome: plain sign-in mode", () => {
     cleanups.push(() => c.stop(3000).catch(() => {}));
     await c.start();
 
-    const cmd = fs.readFileSync(`/proc/${c.pid}/cmdline`, "utf8").split("\0");
+    const cmd = (await processCommandLine(c.pid!)).split(/\s+/);
+    expect(cmd.join(" ")).toContain("--user-data-dir=");
     expect(cmd.some((a) => a.startsWith("--remote-debugging"))).toBe(false);
     let report: URL | null = null;
     for (let i = 0; i < 100 && !report; i++) {

@@ -56,7 +56,7 @@ export function ProfileDialog({ open, onClose, editing, snap, onCreated }: { ope
   const v = validateProfile({ name, note, avatar }, others);
   const parsed = useMemo(() => (proxyMode === "set" && proxyRaw.trim() ? parseProxy(proxyRaw) : null), [proxyMode, proxyRaw]);
   const vaultBlocked = parsed?.ok && !!parsed.value.password && !snap.env.vault.available;
-  const proxyError = proxyMode === "set" ? (!proxyRaw.trim() ? (touched ? t("Dán proxy, hoặc chọn Không dùng proxy", "Paste a proxy, or choose No proxy") : null) : parsed && !parsed.ok ? parsed.error : vaultBlocked ? t("Máy này không mã hoá được mật khẩu nên em chưa lưu proxy có mật khẩu", "This PC can't encrypt passwords, so a proxy with a password can't be saved") : null) : null;
+  const proxyError = proxyMode === "set" ? (!proxyRaw.trim() ? (touched ? t("Dán proxy, hoặc chọn Không dùng proxy", "Paste a proxy, or choose No proxy") : null) : parsed && !parsed.ok ? parsed.error : vaultBlocked ? t("Máy này không mã hoá được mật khẩu nên em chưa lưu proxy có mật khẩu", "This computer can't encrypt passwords, so a proxy with a password can't be saved") : null) : null;
   const nameError = touched || name ? (!v.ok ? v.errors.name : null) : null;
   const netErrors = validateNetworkPrefs(network);
   const canSubmit = v.ok && !(proxyMode === "set" && (!parsed || !parsed.ok || vaultBlocked)) && !Object.keys(netErrors).length;

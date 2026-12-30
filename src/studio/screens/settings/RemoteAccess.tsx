@@ -23,6 +23,7 @@ export function RemoteCard({ snap }: { snap: Snapshot }) {
   const nav = useNav();
   const now = useNow(15_000);
   const r = snap.api.remote;
+  const mac = snap.env.platform.startsWith("darwin");
   const [mode, setMode] = useState<RemoteMode>(r.mode);
   const [host, setHost] = useState(r.hostname ?? "");
   const [token, setToken] = useState("");
@@ -96,10 +97,9 @@ export function RemoteCard({ snap }: { snap: Snapshot }) {
     <Card
       icon={<Globe className="size-4" />}
       title={t("Truy cập từ xa", "Remote access")}
-      desc={t(
-        "Cho agent trên đám mây — Claude.ai, ChatGPT, n8n cloud, Make… — gọi app qua đường kết nối bảo mật của Cloudflare. Máy không mở cổng nào ra Internet; mọi việc vẫn chạy trên máy Windows này.",
-        "Let cloud agents — Claude.ai, ChatGPT, n8n cloud, Make… — call the app through Cloudflare's secure connection. No port is opened to the Internet; all work still runs on this Windows computer.",
-      )}
+      desc={mac
+        ? t("Cho agent trên đám mây — Claude.ai, ChatGPT, n8n cloud, Make… — gọi app qua đường kết nối bảo mật của Cloudflare. Máy không mở cổng nào ra Internet; mọi việc vẫn chạy trên máy Mac này.", "Let cloud agents — Claude.ai, ChatGPT, n8n cloud, Make… — call the app through Cloudflare's secure connection. No port is opened to the Internet; all work still runs on this Mac.")
+        : t("Cho agent trên đám mây — Claude.ai, ChatGPT, n8n cloud, Make… — gọi app qua đường kết nối bảo mật của Cloudflare. Máy không mở cổng nào ra Internet; mọi việc vẫn chạy trên máy Windows này.", "Let cloud agents — Claude.ai, ChatGPT, n8n cloud, Make… — call the app through Cloudflare's secure connection. No port is opened to the Internet; all work still runs on this Windows computer.")}
       aside={statusPill}
     >
       <div className="flex flex-col gap-4">
@@ -146,7 +146,7 @@ export function RemoteCard({ snap }: { snap: Snapshot }) {
             {!r.vaultAvailable && (
               <p className="flex items-start gap-2 rounded-tile bg-warn-soft px-3.5 py-2.5 text-[13px] text-warn-ink" role="alert">
                 <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-                {t("Máy này chưa bật mã hoá của Windows nên không lưu được token", "Windows encryption is not available on this computer, so the token cannot be stored")}
+                {mac ? t("Máy này chưa bật mã hoá của macOS nên không lưu được token", "macOS Keychain encryption is not available, so the token cannot be stored") : t("Máy này chưa bật mã hoá của Windows nên không lưu được token", "Windows encryption is not available on this computer, so the token cannot be stored")}
               </p>
             )}
             <div className="rounded-tile bg-canvas-deep/60 px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-2">

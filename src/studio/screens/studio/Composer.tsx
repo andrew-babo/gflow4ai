@@ -21,6 +21,7 @@ import { Avatar } from "../../ui/Avatar";
 import { Button, Chip, cx, Dialog, IconButton, Popover, Segmented } from "../../ui/primitives";
 import { composer, useComposer } from "./composerStore";
 import { useStudioText } from '../../ui/Locale';
+import { primaryShortcutModifier } from "../../ui/shortcuts";
 
 const WAYS: { value: VideoWay; label: { vi: string; en: string }; icon: ReactNode }[] = [
   { value: "text", label: { vi: "Từ chữ", en: "From text" }, icon: <Type className="size-3.5" aria-hidden /> },
@@ -35,6 +36,7 @@ export function Composer({ snap, onSent }: { snap: Snapshot; onSent: () => void 
   const text=useStudioText();
   const api = useApi();
   const nav = useNav();
+  const modifier = primaryShortcutModifier(snap.env.platform);
   const { prefs, draft, focusTick } = useComposer();
   const ta = useRef<HTMLTextAreaElement>(null);
   const row = useRef<HTMLDivElement>(null);
@@ -325,11 +327,11 @@ export function Composer({ snap, onSent }: { snap: Snapshot; onSent: () => void 
             {t(creditLabel(plan.total))}
           </span>
           <IconButton
-            label={plan.reason ? t(`Gửi — ${t(plan.reason ?? "")}`, `Send — ${t(plan.reason ?? "")}`) : multi ? t("Gửi (Ctrl+Enter)", "Send (Ctrl+Enter)") : t("Gửi (Enter)", "Send (Enter)")}
+            label={plan.reason ? t(`Gửi — ${t(plan.reason ?? "")}`, `Send — ${t(plan.reason ?? "")}`) : multi ? t(`Gửi (${modifier.label}Enter)`, `Send (${modifier.label}Enter)`) : t("Gửi (Enter)", "Send (Enter)")}
             variant="primary"
             onClick={() => void send()}
             disabled={!plan.submit || sending}
-            title={plan.reason ? t(plan.reason) : (multi ? t("Gửi (Ctrl+Enter)", "Send (Ctrl+Enter)") : t("Gửi (Enter)", "Send (Enter)"))}
+            title={plan.reason ? t(plan.reason) : (multi ? t(`Gửi (${modifier.label}Enter)`, `Send (${modifier.label}Enter)`) : t("Gửi (Enter)", "Send (Enter)"))}
             aria-busy={sending || undefined}
             className="size-11 transition-transform active:scale-95 disabled:opacity-35"
           >

@@ -23,7 +23,7 @@ export async function copyText(text: string): Promise<void> {
   const ok = document.execCommand("copy");
   ta.remove();
   prev?.focus?.();
-  if (!ok) throw new Error("Không sao chép được — chọn chữ rồi bấm Ctrl+C");
+  if (!ok) throw new Error("Không sao chép được — chọn chữ rồi dùng phím tắt sao chép");
 }
 
 /** Saves text as a file from the web preview (the desktop app uses a native "Save as" dialog). */

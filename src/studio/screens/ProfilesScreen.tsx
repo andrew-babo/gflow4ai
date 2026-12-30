@@ -5,6 +5,7 @@ import type { Profile, Snapshot } from "../api";
 import { toast, useAction, useApi } from "../context";
 import { canStart } from "../domain/profile";
 import { AVATARS } from "../ui/Avatar";
+import { primaryShortcutModifier } from "../ui/shortcuts";
 import { Button, Menu, Segmented, TextInput } from "../ui/primitives";
 import { ProfileCard } from "./ProfileCard";
 
@@ -18,6 +19,7 @@ const matches = (p: Profile, f: Filter) =>
 
 export function ProfilesScreen({ snap, onAdd, onBulkAdd, onEdit, onDelete, onView, highlight }: { snap: Snapshot; onAdd: () => void; onBulkAdd: () => void; onEdit: (p: Profile) => void; onDelete: (p: Profile) => void; onView: (p: Profile) => void; highlight: string | null }) {
   const t = useStudioText();
+  const modifier = primaryShortcutModifier(snap.env.platform);
   const api = useApi();
   const { busy, run } = useAction();
   const [filter, setFilter] = useState<Filter>("all");
@@ -84,7 +86,7 @@ export function ProfilesScreen({ snap, onAdd, onBulkAdd, onEdit, onDelete, onVie
               { label: t("Kiểm mọi proxy", "Check every proxy"), icon: <ShieldCheck className="size-4" />, onSelect: () => void checkAll() },
             ]}
           />
-          <Button variant="primary" icon={<Plus className="size-4" />} onClick={onAdd} aria-keyshortcuts="Control+N" title="Ctrl+N">
+          <Button variant="primary" icon={<Plus className="size-4" />} onClick={onAdd} aria-keyshortcuts={`${modifier.aria}+N`} title={`${modifier.label}N`}>
             {t("Thêm hồ sơ", "Add profile")}
           </Button>
         </div>

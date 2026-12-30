@@ -39,7 +39,7 @@ describe.skipIf(!REAL)("real Quick tunnel through the Internet", () => {
     expect(bin).toBeTruthy();
     if (process.env.GFLOW_CLOUDFLARED) {
       fs.mkdirSync(path.join(h.dataDir, "bin"), { recursive: true });
-      fs.copyFileSync(process.env.GFLOW_CLOUDFLARED, path.join(h.dataDir, "bin", bin.file));
+      fs.copyFileSync(process.env.GFLOW_CLOUDFLARED, path.join(h.dataDir, "bin", bin.executable?.file ?? bin.file));
     }
     const t0 = Date.now();
     await h.svc.api.setRemote({ mode: "quick" });

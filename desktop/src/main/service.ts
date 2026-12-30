@@ -110,6 +110,8 @@ export interface ServiceDeps {
   getWorkArea?: () => Rect;
   /** Windows: hide/show a parked Chrome's taskbar button (best effort). */
   setTaskbarHidden?: (pid: number, hide: boolean) => Promise<number>;
+  /** macOS keeps window bounds on the display. Hide only this profile's browser process. */
+  setProfileHidden?: (pid: number, hide: boolean) => Promise<boolean>;
   /** How often a running profile's proxy is re-checked after the forwarder saw failures. */
   healthEveryMs?: number;
   /** System file picker for a page's upload button clicked from the live view; resolves to absolute paths ([] = cancelled). */
@@ -553,7 +555,10 @@ export class StudioService extends EventEmitter {
       // A window last closed while parked must not reopen off-screen when it is meant to be seen.
       const lost = !park && !!windowPlacement && isOffScreen(windowPlacement, displays);
       const visible = lost ? centeredRect(this.deps.getWorkArea?.() ?? displays[0]!) : null;
-      const emulation = mode === "control" && identity.timezone ? { timezoneId: identity.timezone } : null;
+      const locale = this.deps.platform.startsWith("darwin") ? uiLocale : null;
+      const emulation = mode === "control" && (identity.timezone || locale)
+        ? { timezoneId: identity.timezone ?? "", ...(locale ? { locale } : {}) }
+        : null;
       const args = buildChromeArgs({
         userDataDir: dir,
         proxyServer: fwd?.address ?? null,
@@ -562,12 +567,12 @@ export class StudioService extends EventEmitter {
         lang: uiLocale,
         // Chrome remembers each profile's window; only the very first launch gets a default size.
         windowSize: park || lost || !hasWindowPlacement ? WORK_WINDOW : undefined,
-        windowPosition: park ? parkPosition(displays) : visible ? { x: visible.x, y: visible.y } : undefined,
+        windowPosition: park && !this.deps.setProfileHidden ? parkPosition(displays) : visible ? { x: visible.x, y: visible.y } : undefined,
         control: mode === "control",
         // Taskbar title for the window Flow Studio cannot see (plain); the controlled one is reached from the app.
         windowName: mode === "plain" ? rec.name : undefined,
       });
-      // Windows: Local State + --lang; Linux/macOS builds read the display language from LANGUAGE.
+      // Windows: Local State + --lang; Linux builds read the display language from LANGUAGE.
       const env = uiLocale ? { LANGUAGE: uiLocale.replace("-", "_") } : undefined;
 
       if (mode === "plain") {
@@ -827,13 +832,16 @@ export class StudioService extends EventEmitter {
     const rt = this.runtime(id);
     if (rt.state === "running" && rt.plain) {
       const raised = await rt.plain.focus().catch(() => false);
-      if (!raised) throw new StudioError("Chưa đưa được cửa sổ Chrome lên — anh bấm vào Chrome trên thanh tác vụ", "unsupported");
+      if (!raised) throw new StudioError(this.deps.platform.startsWith("darwin-")
+        ? "Chưa đưa được cửa sổ Chrome lên — anh bấm vào Chrome trên Dock"
+        : "Chưa đưa được cửa sổ Chrome lên — anh bấm vào Chrome trên thanh tác vụ", "unsupported");
       return;
     }
     const s = this.live(id);
     if (rt.parked) {
       const area = this.deps.getWorkArea?.() ?? this.displays()[0];
-      if (area) await s.setBounds(centeredRect(area));
+      if (this.deps.setProfileHidden) await this.setHidden(s, false);
+      else if (area) await s.setBounds(centeredRect(area));
       rt.parked = false;
       this.taskbar(id, rt, false);
       this.publish();
@@ -909,7 +917,8 @@ export class StudioService extends EventEmitter {
     const s = this.live(id);
     const displays = this.displays();
     if (!displays.length) throw new StudioError("Không đọc được kích thước màn hình", "unsupported");
-    await s.setBounds(parkRect(displays));
+    if (this.deps.setProfileHidden) await this.setHidden(s, true);
+    else await s.setBounds(parkRect(displays));
     rt.parked = true;
     this.taskbar(id, rt, true);
     rt.lastFrameAt = 0;
@@ -951,6 +960,12 @@ export class StudioService extends EventEmitter {
     return report;
   }
 
+  private async setHidden(session: ChromeSession, hide: boolean) {
+    if (!session.pid || session.hasExited || !(await this.deps.setProfileHidden?.(session.pid, hide))) {
+      throw new StudioError("Không thể thay đổi trạng thái cửa sổ Chrome trên macOS", "unsupported");
+    }
+  }
+
   /** Parked Chrome has no taskbar button; it gets it back when brought out. Never fails the caller. */
   private taskbar(id: string, rt: Runtime, hide: boolean) {
     const pid = rt.session?.pid;
@@ -979,7 +994,8 @@ export class StudioService extends EventEmitter {
     try {
       const before = await s.windowBounds();
       if (park) {
-        if (!before || !isOffScreen(before, displays)) await s.setBounds(parkRect(displays));
+        if (this.deps.setProfileHidden) await this.setHidden(s, true);
+        else if (!before || !isOffScreen(before, displays)) await s.setBounds(parkRect(displays));
         rt.parked = true;
         this.taskbar(id, rt, true);
         this.log("info", "chrome parked", { id, atLaunch: !!before && isOffScreen(before, displays) });
@@ -1207,9 +1223,13 @@ export class StudioService extends EventEmitter {
       throw new StudioError(plain ? "Chrome thường (đang đăng nhập) không xếp được từ app — chỉ xếp Chrome mở để làm việc" : "Chưa có Chrome nào đang mở để xếp", "stopped");
     }
     const rects = tileLayout(running.length, area);
-    const results = await Promise.allSettled(running.map((s, i) => s.setBounds(rects[i]!)));
+    const results = await Promise.allSettled(running.map(async (s, i) => {
+      if (this.deps.setProfileHidden) await this.setHidden(s, false);
+      await s.setBounds(rects[i]!);
+    }));
     for (const [rid, rt] of this.runtimes) {
       if (!rt.session || !running.includes(rt.session)) continue;
+      if (this.deps.setProfileHidden && results[running.indexOf(rt.session)]?.status !== "fulfilled") continue;
       if (rt.parked) this.taskbar(rid, rt, false);
       rt.parked = false;
     }
@@ -1821,6 +1841,12 @@ export class StudioService extends EventEmitter {
   debugPid(id: string): number | null {
     const rt = this.runtimes.get(id);
     return rt?.session?.pid ?? rt?.plain?.pid ?? null;
+  }
+
+  /** Self-test only. A forced kill must not pass the graceful shutdown check. */
+  debugWatchExit(id: string, listener: (exit: ChromeExit) => void) {
+    const rt = this.runtimes.get(id);
+    (rt?.session ?? rt?.plain)?.once("exit", listener);
   }
 
   /** Test/self-test hook: cookie names/hosts saved on disk for a profile. Never exposed over IPC. */

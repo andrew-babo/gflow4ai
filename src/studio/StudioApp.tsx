@@ -170,11 +170,12 @@ function Shell() {
       <div className="studio-canvas-glow" aria-hidden />
       {/* Windows app: frameless window — this strip lets the user drag it; the OS draws the window buttons on the right. */}
       {snap.env.mode === "desktop" && <UpdateNotice api={api} current={snap.env.version} />}
-      {snap.env.mode === "desktop" && <div className="drag fixed inset-x-0 top-0 z-[5] h-9" aria-hidden />}
+      {snap.env.mode === "desktop" && !snap.env.platform.startsWith("darwin") && <div className="drag fixed inset-x-0 top-0 z-[5] h-9" aria-hidden />}
       <Sidebar
         screen={screen}
         onNavigate={setScreen}
         profiles={snap.profiles}
+        platform={snap.env.platform}
         activeJobs={snap.jobs.filter((j) => isActiveJob(j.status)).length}
         characters={snap.characters.length}
         collapsed={collapsed}
