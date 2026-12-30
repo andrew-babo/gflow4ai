@@ -44,14 +44,28 @@ try {
       icon,
       appCopyright: "Flow Studio contributors",
       extraResource: [notices],
-      // An ad-hoc signature permits local use without an Apple Developer identity or notarization.
-      osxSign: { identity: "-", identityValidation: false, preAutoEntitlements: false, preEmbedProvisioningProfile: false },
+      // Local ad-hoc builds have no Team ID for hardened runtime library validation.
+      osxSign: {
+        identity: "-",
+        identityValidation: false,
+        preAutoEntitlements: false,
+        preEmbedProvisioningProfile: false,
+        optionsForFile: () => ({ hardenedRuntime: false }),
+      },
     });
 
     const appPath = path.join(packagedDir, "Flow Studio.app");
     if (!fs.existsSync(appPath)) throw new Error(`Packager did not create the app bundle at ${appPath}`);
     if (!fs.existsSync(path.join(appPath, "Contents", "Resources", "THIRD_PARTY_NOTICES.txt"))) throw new Error("Third-party notices were not included before code signing");
     execFileSync("codesign", ["--verify", "--deep", "--strict", appPath], { stdio: "inherit" });
+    // Static verification alone cannot prove that dyld will load the Electron framework.
+    if (arch === process.arch) {
+      execFileSync(path.join(appPath, "Contents", "MacOS", "FlowStudio"), ["-e", "process.exit(process.versions.electron ? 0 : 1)"], {
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+        timeout: 30_000,
+        stdio: "inherit",
+      });
+    }
 
     const dmgPath = path.join(release, `FlowStudio-${pkg.version}-mac-${arch}.dmg`);
     execFileSync("hdiutil", ["create", "-volname", "Flow Studio", "-srcfolder", packagedDir, "-ov", "-format", "UDZO", dmgPath], { stdio: "inherit" });

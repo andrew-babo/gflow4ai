@@ -4,20 +4,19 @@
  * already see the profile's time zone, locale and languages, its worker too, and host names must reach the
  * proxy even for names that do not resolve locally. This does not assert Chrome has no background DNS.
  */
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildChromeArgs } from "../src/main/chrome/args";
 import { prepareChromePrefs } from "../src/main/chrome/prefs";
 import { ChromeSession } from "../src/main/chrome/session";
 import { readCookieNames } from "../src/main/chrome/cookies";
 import { PlainChrome } from "../src/main/chrome/plain";
 import { readMacProcessCommandLine } from "../src/main/chrome/process";
-import { execFile } from "node:child_process";
 
 const CHROME = process.env.FS_CHROME;
 const PAGE = `<!doctype html><title>loading</title><script>
@@ -27,8 +26,8 @@ w.onmessage = (e) => { document.title = JSON.stringify({ tz, loc, langs, workerT
 </script>`;
 
 const cleanups: (() => unknown)[] = [];
-afterAll(async () => {
-  for (const c of cleanups.reverse()) await c();
+afterEach(async () => {
+  for (const c of cleanups.splice(0).reverse()) await c();
 });
 
 async function processCommandLine(pid: number): Promise<string> {
@@ -97,7 +96,9 @@ describe.skipIf(!CHROME)("real Chrome: time zone / language / DNS follow the pro
     const holder = s.listTabs()[0];
     if (!holder) throw new Error("No holder tab");
     await s.closeTab(holder.id);
-    await wait(400);
+    // Target.closeTarget acknowledges the request before Chrome emits targetDestroyed.
+    await vi.waitFor(() => expect(s.listTabs().some((tab) => tab.id === holder.id)).toBe(false), { timeout: 10_000 });
+    expect(s.listTabs()).toHaveLength(2);
     for (const t of s.listTabs()) {
       await s.activateTab(t.id);
       expect(await s.debugEvaluate("Intl.DateTimeFormat().resolvedOptions().timeZone")).toBe("Asia/Tokyo");
@@ -136,20 +137,19 @@ describe.skipIf(!CHROME)("real Chrome: plain sign-in mode", () => {
     const cmd = (await processCommandLine(c.pid!)).split(/\s+/);
     expect(cmd.join(" ")).toContain("--user-data-dir=");
     expect(cmd.some((a) => a.startsWith("--remote-debugging"))).toBe(false);
-    let report: URL | null = null;
-    for (let i = 0; i < 100 && !report; i++) {
+    const report = await vi.waitFor(() => {
       const r = seen.find((x) => x.url.includes("/report?"));
-      if (r) report = new URL(r.url);
-      else await wait(100);
-    }
-    expect(report, "page never reported through the proxy").not.toBeNull();
+      if (!r) throw new Error("page never reported through the proxy");
+      return new URL(r.url);
+    }, { timeout: 30_000, interval: 100 });
     // Languages follow the profile; the clock is the machine's (no control connection to change it).
-    expect(report?.searchParams.get("lang")).toBe("ja-JP");
-    expect(report?.searchParams.get("tz")).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    expect(report.searchParams.get("lang")).toBe("ja-JP");
+    expect(report.searchParams.get("tz")).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
     expect(seen.find((x) => x.url === "http://plain-signin.invalid/")?.lang).toMatch(/^ja-JP,ja/);
 
     const e = await c.stop(8000);
     expect(e.requested).toBe(true);
+    if (process.platform === "darwin") expect(e).toMatchObject({ code: 0, signal: null });
     const names = readCookieNames(dir) ?? [];
     expect(names).toContainEqual({ domain: "plain-signin.invalid", name: "SID" });
     expect(JSON.stringify(names)).not.toContain("plain-test-value");
