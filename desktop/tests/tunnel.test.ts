@@ -4,6 +4,7 @@
  * health-loss restart, stop and crash leftovers.
  */
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
@@ -11,7 +12,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { TUNNEL_MSG } from "../../src/studio/domain/remote";
-import { childEnv, classifyTunnelLine, TunnelManager, type TunnelBinary, type TunnelDeps, type TunnelStatus } from "../src/main/api/tunnel";
+import { childEnv, classifyTunnelLine, defaultProcessPath, parseDarwinProcessPath, TunnelManager, tunnelBinaryFor, type TunnelBinary, type TunnelDeps, type TunnelStatus } from "../src/main/api/tunnel";
 
 const BIN = Buffer.from("#!/bin/sh\n# fake cloudflared for tests\n" + "x".repeat(300));
 const binary = (bytes = BIN): TunnelBinary => ({ url: "https://github.example/cloudflared", sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length, file: "cloudflared-test" });
@@ -117,6 +118,100 @@ const until = async (f: () => boolean, ms = 3000) => {
     await new Promise((r) => setTimeout(r, 5));
   }
 };
+
+describe("pinned cloudflared platforms", () => {
+  it("maps both macOS architectures to the official checksummed release archives", () => {
+    expect(tunnelBinaryFor("darwin", "x64")).toMatchObject({
+      url: "https://github.com/cloudflare/cloudflared/releases/download/2026.10.7/cloudflared-darwin-amd64.tgz",
+      sha256: "02f3edfd87684dd5b705607688e4eb4b323f6e777b81e7b3a85af556aa356848",
+      bytes: 21_834_416,
+      executable: {
+        sha256: "5c55e77da7012cebca19170357e196176c48c9647cc2ead404702fa125ddbd86",
+        bytes: 42_430_512,
+      },
+    });
+    expect(tunnelBinaryFor("darwin", "arm64")).toMatchObject({
+      url: "https://github.com/cloudflare/cloudflared/releases/download/2026.10.7/cloudflared-darwin-arm64.tgz",
+      sha256: "3586ccf397e98e5f437e60e7c307ca6ac463e110580503af8bb8e6f9ebf831bd",
+      bytes: 19_847_161,
+      executable: {
+        sha256: "2136431d5eb467bf447d2ee514b713e192719b143aec1d9e09bf7dc290d5bb12",
+        bytes: 39_487_168,
+      },
+    });
+  });
+
+  it("reads the executable path from macOS lsof output", () => {
+    expect(parseDarwinProcessPath("p1234\nccloudflared\nftxt\nn/usr/lib/dyld\nftxt\nn/Users/alice/Library/Application Support/Flow Studio/cloudflared\n")).toBe(
+      "/Users/alice/Library/Application Support/Flow Studio/cloudflared",
+    );
+    expect(parseDarwinProcessPath("ccloudflared-2026.10.7-darwin-x6\nn/tmp/cloudflared-2026.10.7-darwin-x64\n")).toBe("/tmp/cloudflared-2026.10.7-darwin-x64");
+    expect(parseDarwinProcessPath("cnode\nn/tmp/node\nn/other/node\n")).toBeNull();
+    expect(parseDarwinProcessPath("p1234\nftxt\n")).toBeNull();
+  });
+
+  it.skipIf(process.platform !== "darwin")("finds a live process executable through lsof", async () => {
+    expect(await defaultProcessPath(process.pid)).toBe(process.execPath);
+  });
+
+  it.skipIf(process.platform === "win32")("extracts only the pinned executable from a verified tarball and checks it again before reuse", async () => {
+    const srcDir = fs.mkdtempSync(path.join(os.tmpdir(), "fs-tunnel-archive-"));
+    try {
+      const executable = Buffer.from("verified cloudflared fixture\n");
+      const source = path.join(srcDir, "cloudflared");
+      const archive = path.join(srcDir, "cloudflared.tgz");
+      fs.writeFileSync(source, executable, { mode: 0o755 });
+      execFileSync("tar", ["-czf", archive, "-C", srcDir, "cloudflared"]);
+      const body = fs.readFileSync(archive);
+      const b: TunnelBinary = {
+        ...binary(body),
+        file: "cloudflared-fixture.tgz",
+        executable: {
+          file: "cloudflared-fixture",
+          sha256: createHash("sha256").update(executable).digest("hex"),
+          bytes: executable.length,
+        },
+      };
+      const w = world({}, b);
+      w.binBody = body;
+      const exe = await w.t.ensureBinary(0);
+      expect(fs.readFileSync(exe)).toEqual(executable);
+      expect(fs.statSync(exe).mode & 0o111).not.toBe(0);
+      expect(fs.existsSync(`${exe}.part`)).toBe(false);
+      expect(w.downloads).toBe(1);
+      expect(await w.t.ensureBinary(0)).toBe(exe);
+      expect(w.downloads).toBe(1);
+      fs.chmodSync(exe, 0o644);
+      expect(await w.t.ensureBinary(0)).toBe(exe);
+      expect(fs.statSync(exe).mode & 0o111).not.toBe(0);
+      expect(w.downloads).toBe(1);
+
+      fs.writeFileSync(exe, "tampered");
+      await expect(w.t.ensureBinary(0)).rejects.toThrow(TUNNEL_MSG.hashMismatch);
+      expect(fs.existsSync(exe)).toBe(false);
+    } finally {
+      fs.rmSync(srcDir, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("rejects a cached symlink without removing its target", async () => {
+    const b: TunnelBinary = {
+      ...binary(),
+      executable: {
+        file: "cloudflared-linked",
+        sha256: createHash("sha256").update(BIN).digest("hex"),
+        bytes: BIN.length,
+      },
+    };
+    const linked = world({}, b);
+    const target = path.join(linked.dir, "target");
+    fs.writeFileSync(target, BIN);
+    fs.symlinkSync(target, linked.t.exePath!);
+    await expect(linked.t.ensureBinary(0)).rejects.toThrow(TUNNEL_MSG.hashMismatch);
+    expect(fs.readFileSync(target)).toEqual(BIN);
+    expect(fs.existsSync(linked.t.exePath!)).toBe(false);
+  });
+});
 
 describe("pinned cloudflared (AC-RMT-02)", () => {
   it("downloads once, checks the hash, and reuses the verified file", async () => {

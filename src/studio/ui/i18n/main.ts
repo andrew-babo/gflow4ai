@@ -261,6 +261,7 @@ export const EXACT: Record<string, string> = {
   "Ảnh và video": "Images and videos",
   "Mọi tệp": "All files",
   "Chọn chrome.exe": "Select chrome.exe",
+  "Chọn ứng dụng Chrome": "Choose Chrome app",
   "Chọn ảnh": "Select an image",
   "Ảnh": "Image",
   "Chọn video cần sửa": "Select a video to edit",
@@ -300,6 +301,8 @@ export const EXACT: Record<string, string> = {
   "Chrome thường không điều khiển được từ app — anh thao tác trực tiếp trong cửa sổ Chrome": "Plain Chrome cannot be controlled by the app — use the Chrome window directly",
   "Chrome của hồ sơ này đang tắt": "This Profile's Chrome is closed",
   "Chưa đưa được cửa sổ Chrome lên — anh bấm vào Chrome trên thanh tác vụ": "Could not bring Chrome forward — click Chrome on the taskbar",
+  "Chưa đưa được cửa sổ Chrome lên — anh bấm vào Chrome trên Dock": "Couldn't bring Chrome forward — click Chrome in the Dock",
+  "Không thể thay đổi trạng thái cửa sổ Chrome trên macOS": "Couldn't change the Chrome window state on macOS",
   "Thao tác không hợp lệ": "Invalid action",
   "Hồ sơ đang chạy việc tạo — đợi xong (hoặc tạm dừng hàng đợi) rồi hãy điều khiển": "This Profile is generating a job — wait for it to finish (or pause the Queue) before controlling it",
   "hồ sơ": "Profile",
@@ -343,6 +346,7 @@ export const EXACT: Record<string, string> = {
   "Chrome của hồ sơ đang tắt": "This Profile's Chrome is closed",
   "Chrome chưa mở được": "Chrome could not open",
   "Máy này chưa bật mã hoá của Windows nên em không lưu mật khẩu proxy": "Windows encryption is unavailable on this device, so your proxy password cannot be saved",
+  "Máy này chưa bật mã hoá nên em không lưu mật khẩu proxy": "Encryption is unavailable on this computer, so your proxy password cannot be saved",
   "Không giải mã được mật khẩu proxy trên máy này": "Could not decrypt the proxy password on this device"
 };
 
@@ -360,6 +364,7 @@ export const PATTERNS: Pattern[] = [
   [new RegExp("^Mỗi khoá được ([\\s\\S]*?) request cùng lúc \\(kể cả chờ kết quả\\); đợi request trước xong\\.$"), (g0) => "Each key allows " + g0 + " concurrent requests (including waiting for results); wait for earlier requests to finish."],
   [new RegExp("^Cổng ([\\s\\S]*?) đang bận — chọn cổng khác hoặc tắt ứng dụng đang dùng cổng này$"), (g0) => "Port " + g0 + " is busy — choose another port or close the app using it"],
   [new RegExp("^Windows không cho dùng cổng ([\\s\\S]*?) — chọn cổng khác$"), (g0) => "Windows does not allow port " + g0 + " — choose another port"],
+  [new RegExp("^Không được phép dùng cổng ([\\s\\S]*?) — chọn cổng khác$"), (g0) => "Permission denied for port " + g0 + " — choose another port"],
   [new RegExp("^Không mở được cổng ([\\s\\S]*?)$"), (g0) => "Could not open port " + g0],
   [new RegExp("^Không nhận được dữ liệu trong ([\\s\\S]*?) giây\\.$"), (g0) => "No data received for " + g0 + " seconds."],
   [new RegExp("^Tối đa ([\\s\\S]*?)\\.$"), (g0) => "Maximum " + g0 + "."],

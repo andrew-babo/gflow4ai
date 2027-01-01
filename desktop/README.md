@@ -1,21 +1,21 @@
-# Flow Studio — Windows app
+# Flow Studio cho Windows và macOS
 
-Quản lý nhiều hồ sơ Google Flow trên một máy Windows: mỗi hồ sơ là **một Chrome thật riêng** (thư mục dữ liệu riêng) với **một proxy riêng**, xem màn hình mọi tài khoản cùng lúc, mở/chuyển/đóng tab. Mọi dữ liệu nằm trên máy người dùng — không máy chủ, không tài khoản Flow Studio.
+Quản lý nhiều hồ sơ Google Flow trên Windows hoặc macOS: mỗi hồ sơ là **một Chrome thật riêng** (thư mục dữ liệu riêng) với **một proxy riêng**, xem màn hình mọi tài khoản cùng lúc, mở/chuyển/đóng tab. Mọi dữ liệu nằm trên máy người dùng — không máy chủ, không tài khoản Flow Studio.
 
 ## Dùng
 
-1. Giải nén `FlowStudio-<version>-win-x64.zip`, chạy `FlowStudio.exe` (cần Google Chrome đã cài).
+1. Trên macOS, xem [Phát triển](#phát-triển). Trên Windows, giải nén `FlowStudio-<version>-win-x64.zip`, chạy `FlowStudio.exe` (cần Google Chrome đã cài).
 2. **Thêm hồ sơ** (hoặc *Hàng loạt → Thêm nhiều hồ sơ từ danh sách proxy*), dán proxy dạng `host:port:user:pass`, `user:pass@host:port` hoặc `socks5://…`.
 3. Bấm **Đăng nhập Google** → từ 0.1.4 mặc định mở **Chrome thường** (không gắn điều khiển của app, giống tự mở Chrome; vẫn đi qua proxy, giữ ngôn ngữ). Đăng nhập xong bấm **Xong, mở để làm việc**: app đóng êm Chrome thường (Chrome ghi cookie khi đóng), đọc phiên từ đĩa rồi mở lại Chrome có điều khiển trên Flow. Lần sau chỉ cần **Mở Chrome**. Đổi cách đăng nhập ở *Cài đặt → Chrome → Đăng nhập Google bằng*.
 4. **Màn hình**: xem trực tiếp mọi Chrome đang mở; bấm một màn để xem lớn, danh sách tab, mở địa chỉ mới.
 5. **Tạo hàng loạt** (từ 0.2.0): mỗi dòng một câu lệnh; chọn Ảnh / Video từ chữ / Video từ ảnh / Thành phần, model, tỉ lệ, số lượng; chọn hồ sơ chạy và cách chia (*Xoay vòng* hoặc *Mỗi hồ sơ chạy hết*). App ước tính credit trước, đọc lại giá Flow ngay trước khi bấm tạo và dừng nếu vượt trần mỗi việc / mỗi ngày (*Cài đặt → Tạo tự động*).
-6. **Hàng đợi & thư viện**: theo dõi từng việc, xem ảnh/video đã tải, huỷ, thử lại, tạo thêm; mở thư mục kết quả (mặc định `Videos\Flow Studio`, đổi trong Cài đặt).
-7. **Chrome cất trong app** (mặc định bật): Chrome có điều khiển mở ngoài mọi màn hình, xem và **điều khiển ngay trong khung xem lớn** (bấm, kéo, cuộn, gõ — kể cả bộ gõ tiếng Việt và dán; nút tải tệp lên mở hộp chọn tệp của app). Khung chỉ để xem khi hồ sơ đang chạy việc tạo. **Lấy Chrome ra** chỉ cần cho menu chuột phải hay hộp thoại riêng của Chrome; **Cất vào app** để cất lại. *Xếp cửa sổ* cũng đưa các Chrome ra. Chrome thường để đăng nhập luôn hiện bình thường (Google cần cửa sổ thật, không gắn gì).
+6. **Hàng đợi & thư viện**: theo dõi từng việc, xem ảnh/video đã tải, huỷ, thử lại, tạo thêm; mở thư mục kết quả (mặc định `Documents/Flow Studio`, đổi trong Cài đặt).
+7. **Chrome cất trong app** (mặc định bật): Chrome có điều khiển được ẩn trên macOS hoặc mở ngoài mọi màn hình trên Windows, xem và **điều khiển ngay trong khung xem lớn** (bấm, kéo, cuộn, gõ — kể cả bộ gõ tiếng Việt và dán; nút tải tệp lên mở hộp chọn tệp của app). Khung chỉ để xem khi hồ sơ đang chạy việc tạo. **Lấy Chrome ra** chỉ cần cho menu chuột phải hay hộp thoại riêng của Chrome; **Cất vào app** để cất lại. *Xếp cửa sổ* cũng đưa các Chrome ra. Chrome thường để đăng nhập luôn hiện bình thường (Google cần cửa sổ thật, không gắn gì).
 8. **Studio & lịch sử** (từ 0.3.0): ô soạn kiểu chat, dòng thời gian, Thư viện, Nhân vật & giọng. Lịch sử dài (> 400 việc) tải thêm từ máy khi cuộn lên / bấm "Tải thêm" (từ 0.4.1). **Nghe thử giọng** (0.4.1): giọng có sẵn tải mẫu công khai của Flow một lần qua proxy của hồ sơ (0 credit, không mở Chrome), sau đó phát từ máy; giọng tuỳ chỉnh nghe giọng gốc.
 9. **Giờ & ngôn ngữ** (trong *Sửa hồ sơ*): mặc định theo IP proxy — Chrome có múi giờ và ngôn ngữ của nước proxy đi ra (IP Mỹ → giờ Mỹ, tiếng Anh Mỹ). Có thể chọn cố định hoặc giữ theo máy/Chrome. Đổi khi Chrome đang mở sẽ áp dụng ở lần mở sau.
 10. **Chờ nhẹ** (0.5.0, *Cài đặt → Tạo tự động → Trong lúc Flow làm video*): **Giữ Flow mở** (mặc định, như trước) · **Chrome nghỉ nhẹ** (Chrome chỉ giữ một trang nhỏ và tự hỏi Flow) · **Tắt Chrome** (Flow nhận việc rồi app tắt hẳn Chrome của hồ sơ, hỏi trạng thái qua HTTP/2 đúng proxy của hồ sơ và tải kết quả). Đo trên VPS: app + Chrome lúc chờ 913 → 64 MiB. Áp dụng (0.5.3, sau ~30 việc thật trên 3 tài khoản): video từ câu lệnh Omni, Veo Lite và Veo Fast 1–4 bản, Veo Quality 1 bản; khung đầu/cuối (Omni 1–2 bản, Veo Lite/Fast 1 bản); thành phần Omni/Veo Lite/Veo Fast; sửa video Flow đã làm; kéo dài video (Chrome mở lại chỉ để ghép và tải cả cảnh); việc khác vẫn giữ Flow mở. Câu trong Cài đặt đọc thẳng từ danh sách này. Việc nhiều bản mà Flow chỉ làm được một phần thì app lưu bản đã có và ghi “k/N bản”. Flow hỏi quyền dùng ảnh thì app không tự đồng ý: hồ sơ tạm dừng, anh mở Chrome tự bấm rồi “Cho chạy tiếp”. Có gì lạ (bị từ chối, mất mạng, anh mở Chrome ra xem) thì việc quay về trang Flow của hồ sơ đó để đọc/tải tiếp — **không bao giờ bấm tạo lần hai**. Màn hình hiện nhóm “Chrome đang nghỉ”.
 
-Dữ liệu: `%APPDATA%\Flow Studio\` (`flow-studio.db`, `profiles\<id>\`, `logs\`). Mật khẩu proxy được mã hoá bằng khoá Windows (DPAPI); nếu máy không mã hoá được, app từ chối lưu mật khẩu.
+Dữ liệu nằm trong `%APPDATA%\Flow Studio` trên Windows hoặc `~/Library/Application Support/Flow Studio` trên macOS. App dùng DPAPI trên Windows và Keychain trên macOS để mã hoá mật khẩu proxy. Nếu không mã hoá được, app từ chối lưu mật khẩu.
 
 ## Kiến trúc
 
@@ -55,6 +55,16 @@ bun run test         # vitest: args, CDP pipe, forwarder fail-closed, store, ser
                      # FS_CHROME=<chrome> thêm test Chromium thật (giờ/ngôn ngữ/worker/DNS, Chrome thường lưu cookie khi đóng)
 bun run typecheck
 bun run package:win  # out/ → release/FlowStudio-win32-x64 + ZIP (icon/metadata gắn sẵn)
+bun run mac:dev      # mở Electron trên macOS
+bun run mac:build    # tạo .app và .dmg riêng cho Intel và Apple Silicon trong release/
+```
+
+Trên Mac, cài Bun, Node.js 22 trở lên và Chrome. Chạy `bun install` ở thư mục gốc trước khi chạy các lệnh trong `desktop`. Có thể chọn Chrome Canary, Chromium hoặc ứng dụng riêng trong Cài đặt. Bản dựng ký ad-hoc để dùng tại máy, chưa được Apple công chứng và không tự cập nhật. Đóng cửa sổ vẫn giữ app chạy. Nhấn ⌘Q để thoát.
+
+Để thử REST, MCP và Chrome bằng hồ sơ tạm, không đăng nhập Google hoặc mở đường hầm công khai, chạy trong `desktop`.
+
+```bash
+bun run mac:dev --self-test-local="$(mktemp -d)"
 ```
 
 Kiểm thử đầu-cuối trên Windows thật, không đụng dữ liệu người dùng:

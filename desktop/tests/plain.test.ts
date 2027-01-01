@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { chromeTime, readCookieNames } from "../src/main/chrome/cookies";
 import { focusScript, PlainChrome, PlainChromeError, type ExecFn } from "../src/main/chrome/plain";
 
@@ -24,6 +24,18 @@ describe("PlainChrome process lifecycle", () => {
     const e = await c.stop(2000);
     expect(e.requested).toBe(true);
     expect(c.hasExited).toBe(true);
+  });
+
+  it.skipIf(process.platform === "win32")("forces a POSIX child closed after the graceful signal timeout", async () => {
+    const c = node('process.on("SIGINT", () => {}); process.stderr.write("ready"); setInterval(() => {}, 1000)');
+    await c.start();
+    try {
+      // On a busy host the child can still be starting when the initial settle period ends.
+      await vi.waitFor(() => expect(c.diagnostics).toContain("ready"), { timeout: 10_000 });
+      expect(await c.stop(25)).toMatchObject({ requested: true, signal: "SIGKILL" });
+    } finally {
+      if (!c.hasExited) await c.stop(25);
+    }
   });
 
   it("reports a hand-off to an already running Chrome (exit 0 right away) as such", async () => {

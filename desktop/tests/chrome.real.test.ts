@@ -4,19 +4,19 @@
  * already see the profile's time zone, locale and languages, its worker too, and host names must reach the
  * proxy even for names that do not resolve locally. This does not assert Chrome has no background DNS.
  */
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildChromeArgs } from "../src/main/chrome/args";
 import { prepareChromePrefs } from "../src/main/chrome/prefs";
 import { ChromeSession } from "../src/main/chrome/session";
 import { readCookieNames } from "../src/main/chrome/cookies";
 import { PlainChrome } from "../src/main/chrome/plain";
-import { execFile } from "node:child_process";
+import { readMacProcessCommandLine } from "../src/main/chrome/process";
 
 const CHROME = process.env.FS_CHROME;
 const PAGE = `<!doctype html><title>loading</title><script>
@@ -26,9 +26,18 @@ w.onmessage = (e) => { document.title = JSON.stringify({ tz, loc, langs, workerT
 </script>`;
 
 const cleanups: (() => unknown)[] = [];
-afterAll(async () => {
-  for (const c of cleanups.reverse()) await c();
+afterEach(async () => {
+  for (const c of cleanups.splice(0).reverse()) await c();
 });
+
+async function processCommandLine(pid: number): Promise<string> {
+  if (process.platform === "darwin") return readMacProcessCommandLine(pid);
+  if (process.platform === "linux") return fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ");
+  if (process.platform === "win32") {
+    return new Promise((resolve) => execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}').CommandLine`], { windowsHide: true, timeout: 5000 }, (error, stdout) => resolve(error ? "" : String(stdout).trim())));
+  }
+  return "";
+}
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function titleOf(s: ChromeSession, host: string): Promise<Record<string, unknown>> {
@@ -64,7 +73,11 @@ describe.skipIf(!CHROME)("real Chrome: time zone / language / DNS follow the pro
     // One renderer process for all tabs: the hardest case for a per-process override (see session.ts).
     args.splice(-1, 0, "--headless=new", "--renderer-process-limit=1", ...(process.getuid?.() === 0 ? ["--no-sandbox"] : []));
     if (!CHROME) throw new Error("FS_CHROME is required");
-    const s = new ChromeSession({ chromePath: CHROME, args, spawn, emulation: { timezoneId: "Asia/Tokyo" }, initialUrl: "http://flow-check.invalid/", env: { LANGUAGE: "ja" } });
+    const s = new ChromeSession({
+      chromePath: CHROME, args, spawn,
+      emulation: { timezoneId: "Asia/Tokyo", ...(process.platform === "darwin" ? { locale: "ja" } : {}) },
+      initialUrl: "http://flow-check.invalid/", env: { LANGUAGE: "ja" },
+    });
     cleanups.push(() => s.stop(3000).catch(() => {}));
     await s.start();
 
@@ -83,10 +96,13 @@ describe.skipIf(!CHROME)("real Chrome: time zone / language / DNS follow the pro
     const holder = s.listTabs()[0];
     if (!holder) throw new Error("No holder tab");
     await s.closeTab(holder.id);
-    await wait(400);
+    // Target.closeTarget acknowledges the request before Chrome emits targetDestroyed.
+    await vi.waitFor(() => expect(s.listTabs().some((tab) => tab.id === holder.id)).toBe(false), { timeout: 10_000 });
+    expect(s.listTabs()).toHaveLength(2);
     for (const t of s.listTabs()) {
       await s.activateTab(t.id);
       expect(await s.debugEvaluate("Intl.DateTimeFormat().resolvedOptions().timeZone")).toBe("Asia/Tokyo");
+      expect(await s.debugEvaluate("Intl.DateTimeFormat().resolvedOptions().locale")).toBe("ja");
     }
     expect(s.reapplyCount).toBeGreaterThan(0);
 
@@ -118,22 +134,22 @@ describe.skipIf(!CHROME)("real Chrome: plain sign-in mode", () => {
     cleanups.push(() => c.stop(3000).catch(() => {}));
     await c.start();
 
-    const cmd = fs.readFileSync(`/proc/${c.pid}/cmdline`, "utf8").split("\0");
+    const cmd = (await processCommandLine(c.pid!)).split(/\s+/);
+    expect(cmd.join(" ")).toContain("--user-data-dir=");
     expect(cmd.some((a) => a.startsWith("--remote-debugging"))).toBe(false);
-    let report: URL | null = null;
-    for (let i = 0; i < 100 && !report; i++) {
+    const report = await vi.waitFor(() => {
       const r = seen.find((x) => x.url.includes("/report?"));
-      if (r) report = new URL(r.url);
-      else await wait(100);
-    }
-    expect(report, "page never reported through the proxy").not.toBeNull();
+      if (!r) throw new Error("page never reported through the proxy");
+      return new URL(r.url);
+    }, { timeout: 30_000, interval: 100 });
     // Languages follow the profile; the clock is the machine's (no control connection to change it).
-    expect(report?.searchParams.get("lang")).toBe("ja-JP");
-    expect(report?.searchParams.get("tz")).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    expect(report.searchParams.get("lang")).toBe("ja-JP");
+    expect(report.searchParams.get("tz")).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
     expect(seen.find((x) => x.url === "http://plain-signin.invalid/")?.lang).toMatch(/^ja-JP,ja/);
 
     const e = await c.stop(8000);
     expect(e.requested).toBe(true);
+    if (process.platform === "darwin") expect(e).toMatchObject({ code: 0, signal: null });
     const names = readCookieNames(dir) ?? [];
     expect(names).toContainEqual({ domain: "plain-signin.invalid", name: "SID" });
     expect(JSON.stringify(names)).not.toContain("plain-test-value");

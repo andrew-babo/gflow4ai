@@ -92,6 +92,7 @@ function ChromeTab({ snap }: { snap: Snapshot }) {
   const { api, busy, run, set } = useSettingsSave();
   const s = snap.settings;
   const env = snap.env;
+  const mac = env.platform.startsWith("darwin");
   return (
       <Section icon={<MonitorSmartphone className="size-4" />} title="Chrome" desc={t("Mỗi hồ sơ chạy một Chrome Stable thật với thư mục dữ liệu riêng.", "Each profile runs real Chrome Stable with its own data folder.")}>
         <Row label={t("Trình duyệt", "Browser")} hint={env.chrome.path ?? t("Chưa tìm thấy Chrome trên máy", "Chrome not found on this computer")}>
@@ -99,7 +100,7 @@ function ChromeTab({ snap }: { snap: Snapshot }) {
             {env.chrome.found ? <Pill tone="ok">{env.chrome.version ? `Chrome ${env.chrome.version}` : t("Đã tìm thấy", "Found")}</Pill> : <Pill tone="bad">{t("Chưa có Chrome", "Chrome not installed")}</Pill>}
             {api.pickChromePath && (
               <Button size="sm" variant="secondary" onClick={() => void run("pick", async () => (await api.pickChromePath?.()) ?? null)}>
-                {t("Chọn chrome.exe", "Choose chrome.exe")}
+                {mac ? t("Chọn ứng dụng Chrome", "Choose Chrome app") : t("Chọn chrome.exe", "Choose chrome.exe")}
               </Button>
             )}
           </div>
@@ -232,7 +233,7 @@ function AutoTab({ snap }: { snap: Snapshot }) {
         >
           <Switch label={t("Xoá logo Gemini trong ảnh và video", "Remove the Gemini logo from images and videos")} checked={s.removeLogo} disabled={busy === "save" || (env.mode === "desktop" && !env.logoEngine)} onChange={(v) => set({ removeLogo: v })} />
         </Row>
-        <Row label={t("Thư mục kết quả", "Save folder")} hint={env.libraryDir ?? t("Mặc định: Tài liệu\\Flow Studio", "Default: Documents\\Flow Studio")}>
+        <Row label={t("Thư mục kết quả", "Save folder")} hint={env.libraryDir ?? (env.platform.startsWith("darwin") ? t("Mặc định: Documents/Flow Studio", "Default: Documents/Flow Studio") : t("Mặc định: Tài liệu\\Flow Studio", "Default: Documents\\Flow Studio"))}>
           <div className="flex items-center gap-2">
             {api.pickLibraryDir && (
               <Button size="sm" variant="secondary" onClick={() => void run("libpick", async () => (await api.pickLibraryDir?.()) ?? null)}>
@@ -257,6 +258,7 @@ function GeneralTab({ snap }: { snap: Snapshot }) {
   const setLocale = useSetStudioLocale();
   const s = snap.settings;
   const env = snap.env;
+  const mac = env.platform.startsWith("darwin");
   return (
     <>
       <Section icon={<Info className="size-4" />} title={t("Ngôn ngữ", "Language")}>
@@ -297,7 +299,7 @@ function GeneralTab({ snap }: { snap: Snapshot }) {
 
       <Section icon={<LockKeyhole className="size-4" />} title={t("Dữ liệu và an toàn", "Data and security")}>
         <ul className="flex flex-col gap-2 text-[13px] leading-relaxed text-ink-2">
-          <li>{t("• Mật khẩu proxy được mã hoá bằng khoá của Windows trên máy này.", "• Proxy passwords are encrypted using this computer's Windows key.")} {env.vault.available ? <Pill tone="ok">{t("Đang hoạt động", "Active")}</Pill> : <Pill tone="bad">{t("Không khả dụng — proxy có mật khẩu bị chặn", "Unavailable — password-protected proxies are blocked")}</Pill>}</li>
+          <li>{mac ? t("• Mật khẩu proxy được mã hoá bằng khoá bảo mật của macOS.", "• Proxy passwords are encrypted with macOS Keychain.") : t("• Mật khẩu proxy được mã hoá bằng khoá của Windows trên máy này.", "• Proxy passwords are encrypted using this computer's Windows key.")} {env.vault.available ? <Pill tone="ok">{t("Đang hoạt động", "Active")}</Pill> : <Pill tone="bad">{t("Không khả dụng — proxy có mật khẩu bị chặn", "Unavailable — password-protected proxies are blocked")}</Pill>}</li>
           <li>{t("• App không lưu mật khẩu hay mã 2FA Google; anh đăng nhập trực tiếp trong Chrome của từng hồ sơ.", "• Your Google passwords and 2FA codes are not stored. Sign in directly in each profile's Chrome.")}</li>
           <li>{t("• Cookie và lịch sử nằm trong thư mục riêng của từng hồ sơ. App không gửi chúng đi đâu; Chrome vẫn dùng cookie với Google như khi anh tự mở Chrome.", "• Cookies and history stay in each profile's own folder. The app never sends them anywhere; Chrome still uses them with Google, as when you open Chrome yourself.")}</li>
           <li>{t("• Proxy lỗi thì Chrome không mở hoặc không tải được trang — không bao giờ tự chuyển sang IP thật.", "• If a proxy fails, Chrome won't open or load pages — it never falls back to your real IP.")}</li>
@@ -321,10 +323,13 @@ function GeneralTab({ snap }: { snap: Snapshot }) {
 function AboutTab({ snap, onOpenApi }: { snap: Snapshot; onOpenApi: () => void }) {
   const t = useStudioText();
   const env = snap.env;
+  const description = env.platform.startsWith("darwin")
+    ? t("Flow Studio quản lý nhiều tài khoản Google Flow trên máy Mac này, mỗi tài khoản một Chrome thật với proxy riêng.", "Flow Studio manages multiple Google Flow accounts on this Mac, each with real Chrome and its own proxy.")
+    : t("Flow Studio quản lý nhiều tài khoản Google Flow trên máy Windows này, mỗi tài khoản một Chrome thật với proxy riêng.", "Flow Studio manages multiple Google Flow accounts on this Windows computer, each with real Chrome and its own proxy.");
   return (
     <>
     <MakerCard />
-    <Section icon={<Info className="size-4" />} title={t("Giới thiệu", "About")} desc={t("Flow Studio quản lý nhiều tài khoản Google Flow trên máy Windows này, mỗi tài khoản một Chrome thật với proxy riêng.", "Flow Studio manages multiple Google Flow accounts on this Windows computer, each with real Chrome and its own proxy.")}>
+    <Section icon={<Info className="size-4" />} title={t("Giới thiệu", "About")} desc={description}>
       <Row label={t("Phiên bản", "Version")}>
         <span className="flex items-center gap-2 text-sm text-ink">
           <Cpu className="size-4 text-ink-3" aria-hidden />

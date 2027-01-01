@@ -9,6 +9,7 @@
 import { EventEmitter } from "node:events";
 import type { ChildProcess, ExecFileOptions, SpawnOptions } from "node:child_process";
 import type { ChromeExit } from "./session";
+import { macWindow } from "./macWindow";
 
 export type SpawnFn = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
 export type ExecFn = (file: string, args: string[], options: ExecFileOptions, cb: (error: Error | null, stdout: string, stderr: string) => void) => unknown;
@@ -78,6 +79,22 @@ export class PlainChrome extends EventEmitter {
     return this.stderrTail;
   }
 
+  private waitForExit(timeoutMs: number): Promise<ChromeExit | null> {
+    if (this.exited) return Promise.resolve(this.exited);
+    return new Promise((resolve) => {
+      const done = (exit: ChromeExit) => {
+        clearTimeout(timer);
+        resolve(exit);
+      };
+      const timer = setTimeout(() => {
+        const i = this.waiters.indexOf(done);
+        if (i >= 0) this.waiters.splice(i, 1);
+        resolve(null);
+      }, Math.max(0, timeoutMs));
+      this.waiters.push(done);
+    });
+  }
+
   async start(): Promise<void> {
     const proc = this.opts.spawn(this.opts.chromePath, this.opts.args, {
       stdio: ["ignore", "ignore", "pipe"],
@@ -116,9 +133,9 @@ export class PlainChrome extends EventEmitter {
   }
 
   /**
-   * Graceful close (Windows: WM_CLOSE via taskkill without /F, the same as clicking the window's X; elsewhere
+   * Graceful close (Windows: WM_CLOSE via taskkill without /F, the same as clicking the window's X; POSIX
    * SIGINT — measured: SIGTERM often exits before the cookie store is written, SIGINT did not), so Chrome writes
-   * its cookies — a fresh Google sign-in lives only in memory for up to ~30 s. Forced after `graceMs`.
+   * its cookies. A forced signal follows the grace period and shutdown itself always has a bounded wait.
    */
   async stop(graceMs = 8000): Promise<ChromeExit> {
     if (this.exited) return this.exited;
@@ -126,23 +143,30 @@ export class PlainChrome extends EventEmitter {
     const pid = proc?.pid;
     if (!proc || !pid) throw new Error("Chrome chưa chạy");
     this.stopRequested = true;
-    const gone = new Promise<ChromeExit>((r) => this.waiters.push(r));
-    if (this.platform === "win32") this.run("taskkill.exe", ["/PID", String(pid)]);
-    else proc.kill("SIGINT");
-    const force = setTimeout(() => {
-      if (this.exited) return;
-      if (this.platform === "win32") this.run("taskkill.exe", ["/PID", String(pid), "/T", "/F"]);
-      else proc.kill("SIGKILL");
-    }, graceMs);
-    const e = await gone;
-    clearTimeout(force);
-    return e;
+    if (this.platform === "win32") {
+      const gone = new Promise<ChromeExit>((resolve) => this.waiters.push(resolve));
+      void this.run("taskkill.exe", ["/PID", String(pid)]);
+      const force = setTimeout(() => {
+        if (!this.exited) void this.run("taskkill.exe", ["/PID", String(pid), "/T", "/F"]);
+      }, graceMs);
+      const exit = await gone;
+      clearTimeout(force);
+      return exit;
+    }
+    try { proc.kill("SIGINT"); } catch { /* already gone */ }
+    const graceful = await this.waitForExit(graceMs);
+    if (graceful) return graceful;
+    try { proc.kill("SIGKILL"); } catch { /* already gone */ }
+    const forced = await this.waitForExit(2000);
+    if (forced) return forced;
+    throw new Error("Chrome did not exit after forced termination");
   }
 
   /** Raises the window. Resolves false where the OS offers no way to do it from here. */
   async focus(): Promise<boolean> {
     const pid = this.pid;
     if (!pid || this.exited) throw new Error("Chrome đã đóng");
+    if (this.platform === "darwin") return macWindow(pid, "activate");
     if (this.platform !== "win32") return false;
     const code = await this.run("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encodePowerShell(focusScript(pid))], 15_000);
     return code === 0;

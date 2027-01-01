@@ -593,6 +593,8 @@ function header(req: http.IncomingMessage, name: string): string | undefined {
 function busyText(e: unknown, port: number): string {
   const code = (e as NodeJS.ErrnoException | null)?.code;
   if (code === "EADDRINUSE") return `Cổng ${port} đang bận — chọn cổng khác hoặc tắt ứng dụng đang dùng cổng này`;
-  if (code === "EACCES") return `Windows không cho dùng cổng ${port} — chọn cổng khác`;
+  if (code === "EACCES") return process.platform === "darwin"
+    ? `Không được phép dùng cổng ${port} — chọn cổng khác`
+    : `Windows không cho dùng cổng ${port} — chọn cổng khác`;
   return `Không mở được cổng ${port}`;
 }

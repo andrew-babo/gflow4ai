@@ -29,9 +29,11 @@ export interface TunnelBinary {
   sha256: string;
   bytes: number;
   file: string;
+  /** Darwin assets are release tarballs. Their installed executable has its own pinned digest. */
+  executable?: { file: string; sha256: string; bytes: number };
 }
 
-/** Official GitHub release assets (digests checked against the release's own SHA-256, 12/11/2026). */
+/** Pinned official GitHub release assets. Darwin archive digests come from GitHub asset metadata and the installed-file digests from the release checksum list. */
 export const CLOUDFLARED_BINARIES: Record<string, TunnelBinary> = {
   "win32-x64": {
     url: `https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-windows-amd64.exe`,
@@ -39,7 +41,29 @@ export const CLOUDFLARED_BINARIES: Record<string, TunnelBinary> = {
     bytes: 55_390_512,
     file: `cloudflared-${CLOUDFLARED_VERSION}.exe`,
   },
-  // Developer sandbox only (tests); the product is Windows.
+  "darwin-x64": {
+    url: `https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-darwin-amd64.tgz`,
+    sha256: "02f3edfd87684dd5b705607688e4eb4b323f6e777b81e7b3a85af556aa356848",
+    bytes: 21_834_416,
+    file: `cloudflared-${CLOUDFLARED_VERSION}-darwin-x64.tgz`,
+    executable: {
+      file: `cloudflared-${CLOUDFLARED_VERSION}-darwin-x64`,
+      sha256: "5c55e77da7012cebca19170357e196176c48c9647cc2ead404702fa125ddbd86",
+      bytes: 42_430_512,
+    },
+  },
+  "darwin-arm64": {
+    url: `https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-darwin-arm64.tgz`,
+    sha256: "3586ccf397e98e5f437e60e7c307ca6ac463e110580503af8bb8e6f9ebf831bd",
+    bytes: 19_847_161,
+    file: `cloudflared-${CLOUDFLARED_VERSION}-darwin-arm64.tgz`,
+    executable: {
+      file: `cloudflared-${CLOUDFLARED_VERSION}-darwin-arm64`,
+      sha256: "2136431d5eb467bf447d2ee514b713e192719b143aec1d9e09bf7dc290d5bb12",
+      bytes: 39_487_168,
+    },
+  },
+  // Linux build used by the tunnel tests and development.
   "linux-x64": {
     url: `https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64`,
     sha256: "1f99fb518b83dec2ba8d870a7cc991d82a77e6196295a3d2754ba17ab9f91872",
@@ -135,9 +159,27 @@ export function freePort(): Promise<number> {
 
 const samePath = (a: string, b: string) => (process.platform === "win32" ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase() : path.resolve(a) === path.resolve(b));
 
-/** Executable path of a process (Linux: /proc; Windows: PowerShell Get-Process), null when not running. */
+/** lsof also lists mapped libraries as txt. Match the command (macOS truncates at 31 bytes) and reject ambiguity. */
+export function parseDarwinProcessPath(output: string): string | null {
+  const lines = output.split(/\r?\n/);
+  const command = lines.find((line) => line.startsWith("c"))?.slice(1);
+  if (!command) return null;
+  const paths = lines.filter((line) => line.startsWith("n/")).map((line) => line.slice(1)).filter((file) => {
+    const name = path.posix.basename(file);
+    return name === command || (Buffer.byteLength(command) === 31 && name.startsWith(command));
+  });
+  return paths.length === 1 ? paths[0]! : null;
+}
+
 export function defaultProcessPath(pid: number): Promise<string | null> {
   if (process.platform === "linux") return fs.promises.readlink(`/proc/${pid}/exe`).catch(() => null);
+  if (process.platform === "darwin") {
+    return new Promise((resolve) => {
+      execFile("/usr/sbin/lsof", ["-a", "-p", String(Math.floor(pid)), "-d", "txt", "+c", "0", "-Fpcn"], { timeout: 8000 }, (err, stdout) => {
+        resolve(err ? null : parseDarwinProcessPath(String(stdout ?? "")));
+      });
+    });
+  }
   if (process.platform !== "win32") return Promise.resolve(null);
   return new Promise((resolve) => {
     execFile(
@@ -182,7 +224,7 @@ export class TunnelManager {
     return this.d.now ? this.d.now() : Date.now();
   }
   get exePath(): string | null {
-    return this.d.binary ? path.join(this.d.binDir, this.d.binary.file) : null;
+    return this.d.binary ? path.join(this.d.binDir, this.d.binary.executable?.file ?? this.d.binary.file) : null;
   }
   private get pidFile() {
     return path.join(this.d.binDir, "tunnel.pid");
@@ -319,11 +361,20 @@ export class TunnelManager {
     const b = this.d.binary;
     const exe = this.exePath;
     if (!b || !exe) throw new Error(TUNNEL_MSG.unsupported);
+    const expectedExe = b.executable ?? { file: b.file, sha256: b.sha256, bytes: b.bytes };
     fs.mkdirSync(this.d.binDir, { recursive: true });
     if (fs.existsSync(exe)) {
-      const st = fs.statSync(exe);
-      const h = st.size === b.bytes ? await sha256File(exe) : "size";
-      if (h === b.sha256) return exe;
+      const st = b.executable ? fs.lstatSync(exe) : fs.statSync(exe);
+      if (b.executable && (!st.isFile() || st.isSymbolicLink())) {
+        fs.rmSync(exe, { force: true });
+        this.d.log("warn", "cached tunnel executable was not a regular file — deleted", { size: st.size });
+        throw new Error(TUNNEL_MSG.hashMismatch);
+      }
+      const h = st.size === expectedExe.bytes ? await sha256File(exe) : "size";
+      if (h === expectedExe.sha256) {
+        if (b.executable && (st.mode & 0o111) === 0) fs.chmodSync(exe, 0o755);
+        return exe;
+      }
       fs.rmSync(exe, { force: true });
       this.d.log("warn", "tunnel binary did not match its pinned hash — deleted", { size: st.size });
       throw new Error(TUNNEL_MSG.hashMismatch);
@@ -363,8 +414,30 @@ export class TunnelManager {
         this.d.log("warn", "downloaded tunnel binary did not match its pinned hash", { bytes: got });
         throw new Error(TUNNEL_MSG.hashMismatch);
       }
-      fs.renameSync(part, exe);
-      if (process.platform !== "win32") fs.chmodSync(exe, 0o755);
+      if (b.executable) {
+        const staging = fs.mkdtempSync(path.join(this.d.binDir, ".cloudflared-"));
+        try {
+          await new Promise<void>((resolve, reject) => {
+            execFile("/usr/bin/tar", ["-xzf", part, "-C", staging, "--no-same-owner", "--", "cloudflared"], { timeout: 30_000, windowsHide: true }, (error) => {
+              if (error) reject(error);
+              else resolve();
+            });
+          });
+          const extracted = path.join(staging, "cloudflared");
+          const st = fs.lstatSync(extracted);
+          if (!st.isFile() || st.isSymbolicLink() || st.size !== expectedExe.bytes || (await sha256File(extracted)) !== expectedExe.sha256) {
+            throw new Error(TUNNEL_MSG.hashMismatch);
+          }
+          fs.chmodSync(extracted, 0o755);
+          fs.renameSync(extracted, exe);
+        } finally {
+          fs.rmSync(staging, { recursive: true, force: true });
+          fs.rmSync(part, { force: true });
+        }
+      } else {
+        fs.renameSync(part, exe);
+        if (process.platform !== "win32") fs.chmodSync(exe, 0o755);
+      }
       this.d.log("info", "tunnel binary downloaded and verified", { version: CLOUDFLARED_VERSION, bytes: got });
       return exe;
     } catch (e) {

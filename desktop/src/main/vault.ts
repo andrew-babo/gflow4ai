@@ -27,7 +27,9 @@ export function safeStorageVault(ss: SafeStorageLike): Vault {
   return {
     available,
     encrypt(plain) {
-      if (!available()) throw new StudioError("Máy này chưa bật mã hoá của Windows nên em không lưu mật khẩu proxy", "vault");
+      if (!available()) throw new StudioError(process.platform === "darwin"
+        ? "Máy này chưa bật mã hoá nên em không lưu mật khẩu proxy"
+        : "Máy này chưa bật mã hoá của Windows nên em không lưu mật khẩu proxy", "vault");
       return ss.encryptString(plain);
     },
     decrypt(blob) {

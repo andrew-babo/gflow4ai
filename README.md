@@ -6,7 +6,7 @@
 
 ### GFlow for AI Agents.
 
-GFlow4AI is a free, open-source Windows app that turns your own Google Flow accounts into a creative studio — a prompt box, a durable queue and a local library — and lets Claude, ChatGPT, Cursor or any MCP or REST agent make images and videos with it.
+GFlow4AI is a free, open-source desktop app that turns your own Google Flow accounts into a creative studio — a prompt box, a durable queue and a local library — and lets Claude, ChatGPT, Cursor or any MCP or REST agent make images and videos with it.
 
 [**Website**](https://gflow4ai.andrewbabo.com) ·
 [**Features**](https://gflow4ai.andrewbabo.com/features) ·
@@ -38,7 +38,7 @@ You describe a scene — or your agent does. The request becomes a job in a queu
 
 ## Quick start
 
-1. **Install.** Windows 10 / 11 x64 with Google Chrome installed: run the installer from the [download page](https://gflow4ai.andrewbabo.com/download). It is unsigned for now: **More info → Run anyway**, and compare the SHA-256 shown on the page. [Step by step](https://gflow4ai.andrewbabo.com/docs/install).
+1. **Install.** For macOS, see [local builds](#local-macos-builds). Windows 10 / 11 x64 with Google Chrome installed: run the installer from the [download page](https://gflow4ai.andrewbabo.com/download). It is unsigned for now: **More info → Run anyway**, and compare the SHA-256 shown on the page. [Step by step](https://gflow4ai.andrewbabo.com/docs/install).
 2. **Add a profile.** Open **Profiles → Add profile**, give it a name and, if you want, a proxy. One profile = one Google account = its own Chrome. [Add a profile](https://gflow4ai.andrewbabo.com/docs/add-profile).
 3. **Sign in to Google.** Click **Sign in to Google**, sign in inside the normal Chrome window that opens, then click **Done**. The app checks the session and closes Chrome. [Sign in](https://gflow4ai.andrewbabo.com/docs/sign-in-google).
 4. **Create something.** In **Studio**, type a prompt, choose Image or Video and the model, and send. [Create a video](https://gflow4ai.andrewbabo.com/docs/create-video).
@@ -214,7 +214,7 @@ Credit prices observed on one test account on 29/12/2026 — Flow sets them and 
 - It works while your computer is on and the app is open. Schedules are your agent's job.
 - It drives *your* signed-in Flow session through the Flow website and can break when Google changes that site. (It did in December 2026; 0.5.13 followed.)
 - Characters are rebuilt per account; identical faces or voices across accounts are not guaranteed.
-- Proxy passwords are encrypted with Windows' own protection (DPAPI); if that is unavailable the app refuses to store them. There is no fingerprint spoofing and no patched Chromium — it is the Chrome you have installed.
+- Proxy passwords are encrypted with the system credential store (Windows DPAPI or macOS Keychain); if that is unavailable the app refuses to store them. There is no fingerprint spoofing and no patched Chromium — it is the Chrome you have installed.
 - Logo removal only removes the visible mark. Google's invisible AI marker stays, and you remain responsible for how you label and use generated media.
 
 [Privacy](https://gflow4ai.andrewbabo.com/legal/privacy) · [Disclaimer](https://gflow4ai.andrewbabo.com/legal/disclaimer) · [Safety and data](https://gflow4ai.andrewbabo.com/docs/safety-and-data)
@@ -227,10 +227,29 @@ Intentions, not promises; no dates.
 - A limit on open Chrome windows that follows the PC's free memory.
 - Approving a cloud agent with one click in the Windows app instead of pasting a key.
 
+## Local macOS builds
+
+Install Google Chrome and run the commands below on a Mac with Node.js 22 or later and Bun. Chrome, Chrome Canary and Chromium are detected in both the system and user Applications folders. You can also pick a custom app or executable in Settings.
+
+```bash
+bun install
+cd desktop
+bun install
+bun run mac:dev
+# After quitting with Command-Q
+bun run mac:build
+```
+
+The build creates separate Intel and Apple Silicon apps and DMGs under `desktop/release/`. For one architecture use `mac:build:x64` or `mac:build:arm64`. These local builds use ad-hoc signatures and have no Apple notarization or automatic updates. Closing the window keeps Flow Studio running. Use Command-Q to quit and close its Chrome profiles.
+
+The browser wall uses Chrome screenshots. macOS hides parked Chrome windows, which can slow or pause page animations. Bring a window forward for smooth playback.
+
+Profiles and settings live under `~/Library/Application Support/Flow Studio`. The API is off by default. To test the loopback server, Chrome and the browser wall with disposable profiles, run `bun run mac:dev --self-test-local="$(mktemp -d)"` from `desktop/`. This check runs without Google sign-in, Flow submissions or a public tunnel.
+
 ## Build it yourself
 
 ```bash
-# the Windows app
+# desktop app
 cd desktop            # Node.js 22+ and bun
 bun install           # ELECTRON_SKIP_BINARY_DOWNLOAD=1 if you only run tests
 bun run typecheck

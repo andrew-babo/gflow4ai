@@ -158,7 +158,7 @@ afterEach(async () => {
 
 const TOKYO: ProxyCheck = { ok: true, checkedAt: 1, ip: "203.0.113.9", country: "Nhật Bản", countryCode: "JP", timezone: "Asia/Tokyo", latencyMs: 50 };
 
-function setup(opts: { now?: () => number; check?: ProxyCheck; windowPlacement?: boolean; placement?: { x: number; y: number; width: number; height: number }; cookies?: () => { name: string; domain: string }[] | null; plainStartError?: Error; pickFiles?: (o: { multiple: boolean; title: string }) => Promise<string[]>; fetchVoice?: (voiceId: string, dir: string, opts: { proxyPort: number | null }) => Promise<{ file: string; bytes: number }> } = {}) {
+function setup(opts: { setProfileHidden?: (pid: number, hide: boolean) => Promise<boolean>; now?: () => number; check?: ProxyCheck; windowPlacement?: boolean; placement?: { x: number; y: number; width: number; height: number }; cookies?: () => { name: string; domain: string }[] | null; plainStartError?: Error; pickFiles?: (o: { multiple: boolean; title: string }) => Promise<string[]>; fetchVoice?: (voiceId: string, dir: string, opts: { proxyPort: number | null }) => Promise<{ file: string; bytes: number }> } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "fs-svc-"));
   dirs.push(dataDir);
   const store = new Store(path.join(dataDir, "flow-studio.db"), vault);
@@ -170,7 +170,8 @@ function setup(opts: { now?: () => number; check?: ProxyCheck; windowPlacement?:
     store,
     vault,
     version: "test",
-    platform: "test",
+    platform: opts.setProfileHidden ? "darwin-x64" : "test",
+    setProfileHidden: opts.setProfileHidden,
     locateChrome: () => ({ found: true, path: "/usr/bin/chrome", version: "140.0.0.0" }),
     createSession: (p, a, o) => new FakeSession(p, a, o) as unknown as ChromeSession,
     createPlain: (p, a, o) => {
@@ -347,6 +348,42 @@ describe("StudioService", () => {
   });
 
   describe("Chrome parked in the app (user request 03/11: watch in the app, take it out only to operate)", () => {
+    it("uses the owning browser PID on macOS, including restore and tiling", async () => {
+      const setProfileHidden = vi.fn(async (_pid: number, _hide: boolean) => true);
+      const { svc } = setup({ setProfileHidden });
+      const p = await svc.createProfile({ ...withProxy, proxy: { mode: "none" } });
+      await svc.startChrome(p.id);
+      const session = FakeSession.created[0]!;
+      expect(session.args.some((arg) => arg.startsWith("--window-position"))).toBe(false);
+      expect(svc.snapshot().profiles[0]?.chrome.parked).toBe(true);
+      await svc.focusChrome(p.id);
+      await svc.parkChrome(p.id);
+      expect(await svc.tileWindows()).toBe(1);
+      expect(setProfileHidden.mock.calls).toEqual([[session.pid, true], [session.pid, false], [session.pid, true], [session.pid, false]]);
+      expect(svc.snapshot().profiles[0]?.chrome.parked).toBe(false);
+    });
+
+    it("applies the Mac profile locale before navigation even with the system time zone", async () => {
+      const { svc } = setup({ setProfileHidden: async () => true });
+      const p = await svc.createProfile({
+        ...withProxy, proxy: { mode: "none" },
+        network: { timezone: { mode: "system", value: null }, language: { mode: "fixed", value: "ja-JP" } },
+      });
+      await svc.startChrome(p.id);
+      const session = FakeSession.created[0]!;
+      expect(session.args.at(-1)).toBe("about:blank");
+      expect(session.opts.emulation).toEqual({ timezoneId: "", locale: "ja" });
+    });
+
+    it("never reports a Mac window parked when the native hide failed", async () => {
+      const { svc } = setup({ setProfileHidden: async () => false });
+      const p = await svc.createProfile({ ...withProxy, proxy: { mode: "none" } });
+      await svc.startChrome(p.id);
+      expect(svc.snapshot().profiles[0]?.chrome.parked).toBe(false);
+      await expect(svc.parkChrome(p.id)).rejects.toMatchObject({ code: "unsupported" });
+      expect(svc.snapshot().profiles[0]?.chrome.parked).toBe(false);
+    });
+
     it("opens a controlled Chrome off every screen and brings it back centred on Lấy Chrome ra", async () => {
       const { svc } = setup();
       const p = await svc.createProfile({ ...withProxy, proxy: { mode: "none" } });

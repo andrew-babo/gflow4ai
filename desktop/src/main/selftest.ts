@@ -1,5 +1,6 @@
 /**
- * `FlowStudio.exe --self-test=<dir>` — end-to-end check on a real Windows machine without touching user data:
+ * `--self-test=<dir>` — end-to-end check without touching user data.
+ * `--self-test-local=<dir>` only checks the local desktop, Chrome and loopback API.
  * runs in a throw-away data dir, uses a local authenticated upstream proxy, launches real Chrome,
  * and writes report.json + screenshots to <dir>. Exit code 0 = every step passed.
  */
@@ -18,6 +19,9 @@ import { StudioError } from "../../../src/studio/api";
 import { chromeUiLocale } from "../../../src/studio/domain/network";
 import { EDIT_PRICE_UPLOAD } from "../../../src/studio/domain/flow";
 import { MCP_TOOLS } from "../../../src/studio/domain/agentGuide";
+import { API_PORT_DEFAULT } from "../../../src/studio/domain/apiRules";
+import { readMacProcessCommandLine } from "./chrome/process";
+import { macWindow } from "./chrome/macWindow";
 import type { LogFn, StudioService } from "./service";
 import { hiddenTaskbarWindows } from "./chrome/taskbar";
 import { openTunnel } from "./proxy/check";
@@ -55,6 +59,7 @@ async function waitFor<T>(
 }
 
 function commandLine(pid: number): Promise<string> {
+  if (process.platform === "darwin") return readMacProcessCommandLine(pid);
   return new Promise((resolve) => {
     if (process.platform !== "win32") {
       fs.readFile(`/proc/${pid}/cmdline`, "utf8", (e, s) =>
@@ -125,9 +130,15 @@ function freePort(): Promise<number> {
   });
 }
 
-/** Local addresses that LISTEN on a TCP port (Windows netstat; Linux /proc is not needed for the self-test). */
+/** Inspect actual listening sockets independently of the application's bind configuration. */
 function listeners(port: number): Promise<string[]> {
   return new Promise((resolve) => {
+    if (process.platform === "darwin") {
+      execFile("/usr/sbin/lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fn"], { timeout: 5000 }, (e, out) => {
+        resolve(e ? [] : out.split("\n").filter((s) => s.startsWith("n")).map((s) => s.slice(1)));
+      });
+      return;
+    }
     if (process.platform !== "win32") return resolve([]);
     execFile("netstat", ["-ano", "-p", "TCP"], { windowsHide: true }, (e, out) => {
       if (e) return resolve([]);
@@ -153,6 +164,7 @@ export async function runSelfTest(o: {
   logoDir?: string | undefined;
   /** Only the logo-removal steps (`--self-test-logo-only`), for quick engine checks. */
   logoOnly?: boolean | undefined;
+  localOnly?: boolean;
 }): Promise<number> {
   const { service: svc, window: win, reportDir, dataDir, log } = o;
   fs.mkdirSync(reportDir, { recursive: true });
@@ -160,6 +172,19 @@ export async function runSelfTest(o: {
   const t0 = Date.now();
   const snap = () => svc.snapshot();
   const prof = (id: string) => snap().profiles.find((p) => p.id === id);
+  const parked = async (id: string, offScreen: boolean) => process.platform === "darwin"
+    ? macWindow(svc.debugPid(id) ?? 0, "hidden")
+    : offScreen;
+  // AppKit hides the profile, so Chrome may pause animation callbacks. Check the actual wall pixels.
+  async function checkParkedPicture(id: string) {
+    const frame = svc.getFrame(id);
+    assert(frame, "no parked picture");
+    await svc.debugEvaluate(id, "document.body.style.backgroundColor = 'rgb(38, 112, 173)'");
+    assert(await waitFor(() => {
+      const next = svc.getFrame(id);
+      return next && next.at > frame.at && next.src !== frame.src;
+    }, 15_000), "parked Chrome picture did not change");
+  }
   /** Runs code in the app window, failing the step instead of hanging the whole self-test. */
   const inWindow = <T,>(code: string, ms = 60_000): Promise<T> =>
     Promise.race([
@@ -185,6 +210,91 @@ export async function runSelfTest(o: {
       log("warn", `self-test ✗ ${name}`, { detail });
       return false;
     }
+  }
+
+  if (o.localOnly) {
+    const port = API_PORT_DEFAULT;
+    const url = `http://127.0.0.1:${port}/v1/health`;
+    const online = await step("local REST and MCP", async () => {
+      assert(!snap().api.enabled && !snap().api.listening, "API unexpectedly enabled at startup");
+      const view = await svc.api.setServer({ enabled: true, port });
+      assert(view.listening && view.remote.state === "off", "expected only the loopback API");
+      const bound = await listeners(port);
+      if (process.platform === "darwin" || process.platform === "win32") {
+        assert(bound.length && bound.every((a) => a === `127.0.0.1:${port}`), `unexpected listeners: ${bound}`);
+      }
+      const health = await rawCall(port, "GET", "/v1/health", {});
+      assert(health.status === 200 && health.json.instance === svc.api.instanceId, "wrong API instance");
+      const { key, view: created } = svc.api.createKey({ name: "local self-test", scopes: ["read"], dailyCap: 0 });
+      try {
+        const headers = { authorization: `Bearer ${key}`, accept: "application/json, text/event-stream" };
+        const status = await rawCall(port, "GET", "/v1/status", headers);
+        assert(status.status === 200 && status.json.queue.queued === 0, "unexpected status");
+        const unauthorized = await rawCall(port, "GET", "/v1/status", {});
+        assert(unauthorized.status === 401, "unauthenticated status was not rejected");
+        const rpc = (method: string, params = {}) => rawCall(port, "POST", "/mcp", headers, { jsonrpc: "2.0", id: 1, method, params });
+        const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "local", version: "1" } });
+        assert(init.json.result.serverInfo.name === "flow-studio", "MCP initialization failed");
+        const tools = (await rpc("tools/list")).json.result.tools as { name: string }[];
+        assert(tools.map((t) => t.name).join() === MCP_TOOLS.map(([name]) => name).join(), "unexpected tool list");
+        return { url, bound, status: status.status, unauthorized: unauthorized.status, tools: tools.length };
+      } finally {
+        svc.api.revokeKey(created.id);
+      }
+    });
+    if (online) {
+      for (const mode of ["plain", "control"] as const) {
+        await step(`Chrome ${mode}`, async () => {
+          const { id } = await svc.createProfile({ name: `Mac test ${mode}`, avatar: 1, note: "", proxy: { mode: "none" } });
+          await svc.startChrome(id, { mode, url });
+          const pid = svc.debugPid(id);
+          assert(pid, "no Chrome process");
+          const exits: { code: number | null; signal: string | null; requested: boolean }[] = [];
+          svc.debugWatchExit(id, (exit) => exits.push(exit));
+          try {
+            const cmd = await commandLine(pid);
+            if (process.platform === "darwin") assert(cmd.includes(path.join(dataDir, "profiles", id)), "wrong Chrome data directory");
+            if (cmd) assert(cmd.includes("--remote-debugging-pipe") === (mode === "control"), "unexpected debugging mode");
+            if (mode === "plain" && process.platform === "darwin") {
+              // Plain mode has no CDP readiness event. Let the new profile finish initializing before quitting.
+              const ready = await waitFor(() => svc.debugCookieNames(id).catch(() => null), 20_000);
+              assert(ready, "plain Chrome did not initialize its profile");
+            }
+            await svc.focusChrome(id);
+            if (mode === "control") {
+              assert(await svc.tileWindows() === 1, "could not tile Chrome");
+              await svc.parkChrome(id);
+              const at = Date.now();
+              const frame = await waitFor(() => (svc.getFrame(id)?.at ?? 0) > at && svc.getFrame(id), 15_000);
+              assert(frame && frame.width > 0, "missing parked frame");
+              assert(await parked(id, Boolean(await svc.debugEvaluate(id, "screenX + outerWidth <= 0"))), "Chrome did not park");
+              await checkParkedPicture(id);
+              await inWindow(`document.querySelector('nav button[aria-keyshortcuts$="+6"]').click()`);
+              const drawn = await waitFor(() => inWindow<boolean>(`
+                Boolean(document.querySelector('nav button[aria-keyshortcuts$="+6"][aria-current="page"]')) &&
+                [...document.querySelectorAll('button[aria-label*="Mac test control"] img')].some(i =>
+                  i.src.startsWith('data:image/jpeg') && i.naturalWidth > 0 && i.clientWidth > 0)
+              `), 10_000);
+              assert(drawn, "browser wall did not display a frame");
+              await inWindow("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))");
+              fs.writeFileSync(path.join(reportDir, "wall.png"), (await win.webContents.capturePage()).toPNG());
+            }
+          } finally {
+            await svc.stopChrome(id);
+          }
+          assert(prof(id)?.chrome.state === "stopped" && !svc.debugPid(id), "Chrome still active");
+          assert(!(await commandLine(pid)), "Chrome process outlived stop");
+          const exit = exits[0];
+          assert(exit?.requested && exit.code === 0 && !exit.signal, `unclean Chrome exit: ${JSON.stringify(exit)}`);
+          return { pid, stopped: true, exit, wall: mode === "control" };
+        });
+      }
+    }
+    await svc.api.setServer({ enabled: false, port });
+    const { platform, version, chrome, vault } = snap().env;
+    const failed = steps.filter((s) => !s.ok).length;
+    fs.writeFileSync(path.join(reportDir, "report.json"), JSON.stringify({ platform, version, chrome, vault, dataDir, failed, steps }, null, 2));
+    return failed ? 1 : 0;
   }
 
   // Local upstream proxy that insists on credentials — proves the forwarder injects them.
@@ -416,29 +526,37 @@ export async function runSelfTest(o: {
     return { width: f.width, height: f.height };
   });
 
-  // Parked Chrome (user request 03/11): off every screen, still rendering, watched in the app.
+  // Parked Chrome stays out of view while watched in the app.
   const windowState = async () =>
     JSON.parse(
       String(
         await svc.debugEvaluate(
           A,
-          "new Promise(r=>{let n=0;const f=()=>{n++;if(performance.now()-t<1000)requestAnimationFrame(f);else r(JSON.stringify({n,x:screenX,y:screenY,w:outerWidth,vis:document.visibilityState}))};const t=performance.now();requestAnimationFrame(f)})",
+          process.platform === "darwin"
+            ? "JSON.stringify({n:null,x:screenX,y:screenY,w:outerWidth,vis:document.visibilityState})"
+            : "new Promise(r=>{let n=0;const f=()=>{n++;if(performance.now()-t<1000)requestAnimationFrame(f);else r(JSON.stringify({n,x:screenX,y:screenY,w:outerWidth,vis:document.visibilityState}))};const t=performance.now();requestAnimationFrame(f)})",
         ),
       ),
-    ) as { n: number; x: number; y: number; w: number; vis: string };
-  await step("Chrome opens parked off-screen and keeps rendering", async () => {
+    ) as { n: number | null; x: number; y: number; w: number; vis: string };
+  await step("Chrome opens parked and the live picture updates", async () => {
     assert(prof(A)?.chrome.parked === true, "profile not reported as parked");
     const st = await windowState();
-    assert(st.x + st.w <= 0, `window still on screen at x=${st.x} (w=${st.w})`);
-    assert(st.vis === "visible", `page is ${st.vis} while parked`);
-    assert(st.n >= 20, `only ${st.n} animation frames in 1 s while parked`);
+    assert(await parked(A, st.x + st.w <= 0), `window still on screen at x=${st.x} (w=${st.w})`);
+    if (process.platform === "darwin") {
+      await checkParkedPicture(A);
+    } else {
+      assert(st.vis === "visible", `page is ${st.vis} while parked`);
+      assert(st.n !== null && st.n >= 20, `only ${st.n} animation frames in 1 s while parked`);
+    }
     const before = svc.getFrame(A)?.at ?? 0;
     const fresh = await waitFor(() => (svc.getFrame(A)?.at ?? 0) > before && svc.getFrame(A), 15_000);
     assert(fresh, "no new live frame while parked");
     const pid = svc.debugPid(A) ?? 0;
-    const hidden = await waitFor(async () => ((await hiddenTaskbarWindows(pid)) > 0 ? 1 : 0), 15_000);
-    assert(hidden, "parked Chrome still has a taskbar button");
-    return { ...st, taskbarHidden: true, frame: { width: fresh.width, height: fresh.height } };
+    if (process.platform === "win32") {
+      const hidden = await waitFor(async () => ((await hiddenTaskbarWindows(pid)) > 0 ? 1 : 0), 15_000);
+      assert(hidden, "parked Chrome still has a taskbar button");
+    }
+    return { ...st, taskbarHidden: process.platform === "win32" ? true : undefined, frame: { width: fresh.width, height: fresh.height } };
   });
 
   await step("taking control brings the parked window on screen, and it parks again", async () => {
@@ -447,10 +565,10 @@ export async function runSelfTest(o: {
     const out = await windowState();
     assert(out.x >= 0 && out.x < 4000, `window not on screen (x=${out.x})`);
     const pid = svc.debugPid(A) ?? 0;
-    assert(await waitFor(async () => ((await hiddenTaskbarWindows(pid)) === 0 ? 1 : 0), 15_000), "Chrome brought out has no taskbar button");
+    if (process.platform === "win32") assert(await waitFor(async () => ((await hiddenTaskbarWindows(pid)) === 0 ? 1 : 0), 15_000), "Chrome brought out has no taskbar button");
     await svc.parkChrome(A);
     const back = await windowState();
-    assert(back.x + back.w <= 0, `window not parked again (x=${back.x})`);
+    assert(await parked(A, back.x + back.w <= 0), `window not parked again (x=${back.x})`);
     assert(prof(A)?.chrome.parked === true, "not reported as parked");
     return { shownAt: out.x, parkedAt: back.x };
   });
@@ -500,7 +618,7 @@ export async function runSelfTest(o: {
       deps.pickFiles = real;
     }
     const st = await windowState();
-    assert(st.x + st.w <= 0 && prof(A)?.chrome.parked === true, `controlling from the picture moved the window on screen (x=${st.x})`);
+    assert(await parked(A, st.x + st.w <= 0) && prof(A)?.chrome.parked === true, `controlling from the picture moved the window on screen (x=${st.x})`);
     return { typed, replaced, picker: asked, parkedAt: st.x };
   });
 
@@ -651,7 +769,7 @@ export async function runSelfTest(o: {
       // Flow may send a signed-out profile on to Google's sign-in, which then names the item in its continue URL.
       assert(url.startsWith(want) || decodeURIComponent(url).includes(`/project/${projectId}`) || /accounts\.google\.com|labs\.google/.test(url), `tab shows ${url.slice(0, 120)}`);
       const st = await windowState();
-      assert(st.x + st.w <= 0 && prof(A)?.chrome.parked === true, `opening the item brought Chrome on screen (x=${st.x})`);
+      assert(await parked(A, st.x + st.w <= 0) && prof(A)?.chrome.parked === true, `opening the item brought Chrome on screen (x=${st.x})`);
       const frame = await waitFor(() => {
         const f = svc.getFrame(A);
         return f && f.tabId === opened.id ? f : null;
@@ -1139,7 +1257,7 @@ export async function runSelfTest(o: {
     const view = await svc.api.setServer({ enabled: true, port });
     assert(view.listening && view.enabled, "server did not start");
     const bound = await listeners(port);
-    assert(process.platform !== "win32" || (bound.length > 0 && bound.every((a) => a.startsWith("127.0.0.1:"))), `listening on ${bound.join(", ") || "nothing"}`);
+    if (process.platform === "win32" || process.platform === "darwin") assert(bound.length > 0 && bound.every((a) => a.startsWith("127.0.0.1:")), `listening on ${bound.join(", ") || "nothing"}`);
     // A busy port: the switch goes back off with a clear message, then the free port works again.
     const blocker = net.createServer();
     await new Promise<void>((r) => blocker.listen(0, "127.0.0.1", () => r()));
@@ -1180,10 +1298,14 @@ export async function runSelfTest(o: {
     try {
       const took = (await upload(outsidePng)).json?.result?.structuredContent;
       assert(took?.kind === "image" && typeof took.ref === "string", `outside file: ${JSON.stringify(took)}`);
-      const variants: [string, string][] = [[insidePng, "as is"], [insidePng.toUpperCase(), "upper case"]];
+      const variants: [string, string][] = [[insidePng, "as is"]];
+      if (fs.existsSync(insidePng.toUpperCase())) variants.push([insidePng.toUpperCase(), "upper case"]);
       if (process.platform === "win32") {
         fs.symlinkSync(dataDir, junction, "junction"); // junctions need no admin rights, unlike symlinks
         variants.push([path.join(junction, "ref-inside.png"), "through a junction"]);
+      } else if (process.platform === "darwin") {
+        fs.symlinkSync(dataDir, junction, "dir");
+        variants.push([path.join(junction, "ref-inside.png"), "through a symlink"]);
       }
       for (const [variant, label] of variants) {
         const refused = (await upload(variant)).json?.result?.structuredContent;
@@ -1254,7 +1376,8 @@ export async function runSelfTest(o: {
     const base = online.url!;
     const onlineSec = Math.round((Date.now() - t1) / 1000);
     const exe = svc.api.tunnel.exePath!;
-    assert(fs.existsSync(exe) && (await sha256File(exe)) === tunnelBinaryFor(process.platform, process.arch)?.sha256, "cloudflared on disk is not the pinned build");
+    const binary = tunnelBinaryFor(process.platform, process.arch);
+    assert(fs.existsSync(exe) && (await sha256File(exe)) === (binary?.executable ?? binary)?.sha256, "cloudflared on disk is not the pinned build");
     const pid = svc.api.tunnel.childPid();
     assert(pid && (await commandLine(pid)).includes("--no-autoupdate"), "tunnel child not found or autoupdate not disabled");
     const get = async (p: string, headers: Record<string, string> = {}) => {

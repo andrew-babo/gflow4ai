@@ -4,13 +4,17 @@
   "version": "0.5.15",
   "private": true,
   "author": "Flow Studio contributors",
-  "description": "Flow Studio — Windows app quản lý nhiều hồ sơ Google Flow, mỗi hồ sơ một Chrome và proxy riêng.",
+  "description": "Flow Studio — manage multiple Google Flow profiles in Chrome with per-profile proxies.",
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "package:win": "node scripts/build.mjs && node scripts/package-win.mjs"
+    "package:win": "node scripts/build.mjs && node scripts/package-win.mjs",
+    "mac:dev": "node scripts/mac-dev.mjs",
+    "mac:build": "node scripts/build.mjs && node scripts/package-mac.mjs",
+    "mac:build:x64": "node scripts/build.mjs && node scripts/package-mac.mjs --arch x64",
+    "mac:build:arm64": "node scripts/build.mjs && node scripts/package-mac.mjs --arch arm64"
   },
   "dependencies": {
     "proxy-chain": "^3.0.4"

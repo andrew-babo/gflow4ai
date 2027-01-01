@@ -99,7 +99,7 @@ export const EXACT: Record<string, string> = {
   "Video không có hình": "The video has no picture",
   "Không mở được ảnh": "Couldn't open the image",
   // ui/copyText.ts
-  "Không sao chép được — chọn chữ rồi bấm Ctrl+C": "Couldn't copy — select the text and press Ctrl+C",
+  "Không sao chép được — chọn chữ rồi dùng phím tắt sao chép": "Couldn't copy — select the text and use your copy shortcut",
   // ui/Avatar.tsx — avatar names
   "Bảng clap": "Clapperboard",
   "Máy quay": "Camera",

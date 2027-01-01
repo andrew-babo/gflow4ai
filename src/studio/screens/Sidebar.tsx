@@ -7,6 +7,7 @@ import { LogoMark } from "../ui/Logo";
 import { SidebarCredit } from "../ui/MakerCredit";
 import { cx, IconButton } from "../ui/primitives";
 import { useStudioText } from '../ui/Locale';
+import { primaryShortcutModifier } from "../ui/shortcuts";
 
 export type { ScreenId } from "../nav";
 
@@ -25,6 +26,7 @@ export function Sidebar({
   screen,
   onNavigate,
   profiles,
+  platform,
   activeJobs = 0,
   characters = 0,
   outputs = 0,
@@ -35,6 +37,7 @@ export function Sidebar({
   screen: ScreenId;
   onNavigate: (s: ScreenId) => void;
   profiles: Profile[];
+  platform: string;
   /** Queued + running jobs (badge on the queue item). */
   activeJobs?: number;
   characters?: number;
@@ -45,6 +48,7 @@ export function Sidebar({
 }) {
   const text=useStudioText();
   const t = text;
+  const modifier = primaryShortcutModifier(platform);
   const english:Record<string,string>={Studio:'Studio','Hàng chờ':'Queue','Thư viện':'Library','Nhân vật':'Characters','Hồ sơ':'Profiles','Màn hình':'Browsers','Cài đặt':'Settings','Hướng dẫn':'Guide'};
   const live = profiles.filter((p) => p.chrome.state === "running");
   const counts: Partial<Record<ScreenId, number>> = { profiles: profiles.length, queue: activeJobs, screens: live.length, characters, library: outputs };
@@ -78,8 +82,8 @@ export function Sidebar({
                 onClick={() => onNavigate(n.id)}
                 aria-current={on ? "page" : undefined}
                 aria-label={collapsed ? text(n.label, english[n.label]) : undefined}
-                aria-keyshortcuts={`Control+${n.key}`}
-                title={collapsed ? `${text(n.label, english[n.label])} (Ctrl+${n.key})` : `Ctrl+${n.key}`}
+                aria-keyshortcuts={`${modifier.aria}+${n.key}`}
+                title={collapsed ? `${text(n.label, english[n.label])} (${modifier.label}${n.key})` : `${modifier.label}${n.key}`}
                 className={cx(
                   "relative flex h-11 items-center gap-3 rounded-[14px] text-sm transition-colors duration-150",
                   collapsed ? "w-11 justify-center" : "w-full px-3.5",
